@@ -323,12 +323,10 @@ jobs:
           STRACE_MODE: '0'
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          # No paid Apple Developer ID is configured for this fork. Ad-hoc
+          # signing keeps Apple Silicon builds runnable without attempting to
+          # import an empty certificate from the workflow environment.
+          APPLE_SIGNING_IDENTITY: '-'
           NODE_OPTIONS: '--max-old-space-size=8192'
         run: |
           version="${{ needs.compute-version.outputs.nightly_version }}"
