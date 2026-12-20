@@ -2,12 +2,8 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-/**
- * #7755: opening a Premium cloud-sync row while signed out went to /user,
- * which showed "Loading profile..." for a second before bouncing to /auth.
- * A signed-out reader now goes straight to sign-in; a signed-in free one
- * still gets the plans page.
- */
+// FORK PATCH: the cloud-sync paywall is disabled, so every provider row opens
+// directly instead of redirecting to sign-in or the plans page.
 
 const push = vi.fn();
 const auth = vi.hoisted(() => ({ user: null as { id: string } | null }));
@@ -50,18 +46,16 @@ afterEach(() => {
 });
 
 describe('IntegrationsPanel premium cloud-sync rows', () => {
-  it.each(premiumRows)('opens sign-in directly for %s when signed out', (title) => {
+  it.each(premiumRows)('opens %s directly when signed out', (title) => {
     render(<IntegrationsPanel />);
     fireEvent.click(screen.getByRole('button', { name: title }));
-    expect(push).toHaveBeenCalledTimes(1);
-    expect(push.mock.calls[0]![0]).toMatch(/^\/auth\?redirect=/);
+    expect(push).not.toHaveBeenCalled();
   });
 
-  it.each(premiumRows)('opens the plans page for %s on a free plan', (title) => {
+  it.each(premiumRows)('opens %s directly on a free plan', (title) => {
     auth.user = { id: 'u1' };
     render(<IntegrationsPanel />);
     fireEvent.click(screen.getByRole('button', { name: title }));
-    expect(push).toHaveBeenCalledTimes(1);
-    expect(push.mock.calls[0]![0]).toMatch(/^\/user\?redirect=/);
+    expect(push).not.toHaveBeenCalled();
   });
 });

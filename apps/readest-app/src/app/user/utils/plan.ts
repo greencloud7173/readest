@@ -201,12 +201,8 @@ export function getPlanDetails(
               'Expand your cloud storage forever with a one-time purchase. Each additional purchase adds more space.',
             ),
           },
-          {
-            label: _('Unlock All Customization Options'),
-            description: _(
-              'Unlock additional themes, fonts, layout options and read aloud, translators, cloud storage services.',
-            ),
-          },
+          // FORK PATCH: the "Unlock All Customization Options" row is dropped —
+          // the unlock is always on in this fork, so selling it here is stale.
         ],
         products: purchasableProducts,
       };
@@ -301,16 +297,8 @@ export function getPlanDetails(
             ),
           },
           {
-            // Plus and Pro carry the premium feature set that the Full
-            // Customization unlock sells separately, so the tier should say so.
-            // Reuses the existing key rather than a new phrasing: it is already
-            // translated in every locale.
-            label: _('Unlock All Customization Options'),
-            description: _(
-              'Unlock additional themes, fonts, layout options and read aloud, translators, cloud storage services.',
-            ),
-          },
-          {
+            // FORK PATCH: the "Unlock All Customization Options" row was removed
+            // here (and on the Lifetime card) because this fork always unlocks it.
             label: _('Priority Support'),
             description: _(
               'Enjoy faster responses and dedicated assistance whenever you need help.',

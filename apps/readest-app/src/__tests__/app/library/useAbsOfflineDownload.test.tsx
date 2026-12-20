@@ -50,26 +50,28 @@ describe('useAbsOfflineDownload', () => {
     expect(queueAbsOfflineDownload).toHaveBeenCalledWith(book, 1);
   });
 
-  it('routes a free user to the upgrade page', () => {
+  // FORK PATCH: the premium gate is disabled, so free users queue the download.
+  it('queues the download for a free user', () => {
     const { result } = renderHook(() => useAbsOfflineDownload());
 
-    expect(result.current.offlinePremiumLabel).toBe('Premium');
+    expect(result.current.offlinePremiumLabel).toBeUndefined();
     result.current.handleBookOfflineDownload(book);
 
-    expect(queueAbsOfflineDownload).not.toHaveBeenCalled();
-    expect(navigateToProfile).toHaveBeenCalled();
+    expect(queueAbsOfflineDownload).toHaveBeenCalledWith(book, 1);
+    expect(navigateToProfile).not.toHaveBeenCalled();
   });
 
-  it('routes a signed-out user to sign in', () => {
+  // FORK PATCH: the premium gate is disabled, so signed-out users queue too.
+  it('queues the download for a signed-out user', () => {
     state.user = null;
     state.plan = undefined;
     const { result } = renderHook(() => useAbsOfflineDownload());
 
-    expect(result.current.offlinePremiumLabel).toBe('Premium');
+    expect(result.current.offlinePremiumLabel).toBeUndefined();
     result.current.handleBookOfflineDownload(book);
 
-    expect(navigateToLogin).toHaveBeenCalled();
-    expect(queueAbsOfflineDownload).not.toHaveBeenCalled();
+    expect(queueAbsOfflineDownload).toHaveBeenCalledWith(book, 1);
+    expect(navigateToLogin).not.toHaveBeenCalled();
   });
 
   it('queues every book of a bulk download for a premium user', () => {
@@ -83,13 +85,16 @@ describe('useAbsOfflineDownload', () => {
     expect(queueAbsOfflineDownload).toHaveBeenCalledWith(other, 1);
   });
 
-  it('routes a free user to the upgrade page once for a bulk download', () => {
+  // FORK PATCH: the premium gate is disabled, so free users queue the whole batch.
+  it('queues every book of a bulk download for a free user', () => {
+    const other = { hash: 'h2', format: 'ABS', title: 'Bob' } as Book;
     const { result } = renderHook(() => useAbsOfflineDownload());
 
-    result.current.handleBooksOfflineDownload([book, { ...book, hash: 'h2' }]);
+    result.current.handleBooksOfflineDownload([book, other]);
 
-    expect(queueAbsOfflineDownload).not.toHaveBeenCalled();
-    expect(navigateToProfile).toHaveBeenCalledTimes(1);
+    expect(queueAbsOfflineDownload).toHaveBeenCalledWith(book, 1);
+    expect(queueAbsOfflineDownload).toHaveBeenCalledWith(other, 1);
+    expect(navigateToProfile).not.toHaveBeenCalled();
   });
 
   it('shows no Premium label while a signed-in plan is still loading', () => {

@@ -24,26 +24,25 @@ import type { EnvConfigType } from '@/services/environment';
 
 const mockBroadcastGlobalSettings = vi.mocked(broadcastGlobalSettings);
 
+// FORK PATCH: the premium paywall is disabled, so every plan is allowed.
 describe('isCloudSyncInPlan', () => {
-  test('any paid plan can use cloud sync', () => {
+  test('allows every plan', () => {
     expect(isCloudSyncInPlan('plus', false)).toBe(true);
     expect(isCloudSyncInPlan('pro', false)).toBe(true);
-    // A storage-only buyer reports `purchase` without being entitled.
-    expect(isCloudSyncInPlan('purchase', false)).toBe(false);
-  });
-
-  test('free plan cannot', () => {
-    expect(isCloudSyncInPlan('free', false)).toBe(false);
+    expect(isCloudSyncInPlan('purchase', false)).toBe(true);
+    expect(isCloudSyncInPlan('free', false)).toBe(true);
   });
 });
 
 describe('isCloudSyncAllowed (premium paywall)', () => {
-  test('third-party cloud sync requires a paid plan', () => {
+  // FORK PATCH: the paywall is disabled; entitlement no longer depends on the
+  // plan, so free (and storage-only) users can use third-party cloud sync.
+  test('allows every plan', () => {
     expect(CLOUD_SYNC_REQUIRES_PREMIUM).toBe(true);
-    expect(isCloudSyncAllowed('free', false)).toBe(false);
+    expect(isCloudSyncAllowed('free', false)).toBe(true);
     expect(isCloudSyncAllowed('plus', false)).toBe(true);
     expect(isCloudSyncAllowed('pro', false)).toBe(true);
-    expect(isCloudSyncAllowed('purchase', false)).toBe(false);
+    expect(isCloudSyncAllowed('purchase', false)).toBe(true);
   });
 });
 
@@ -286,18 +285,13 @@ describe('persistReadestCloudChoice', () => {
   });
 });
 
-// Premium is now the plan OR an outright Full Customization purchase.
+// FORK PATCH: the paywall is disabled, so the customization flag no longer
+// changes the outcome — every combination is entitled.
 describe('isCloudSyncAllowed — customization unlock', () => {
-  test('entitles a free user who bought Full Customization', () => {
+  test('entitles everyone regardless of plan or purchase', () => {
     expect(isCloudSyncAllowed('free', true)).toBe(true);
-  });
-
-  test('entitles a grandfathered storage buyer, who carries the flag', () => {
     expect(isCloudSyncAllowed('purchase', true)).toBe(true);
-  });
-
-  test('does not entitle a storage-only buyer after the grace period', () => {
-    expect(isCloudSyncAllowed('purchase', false)).toBe(false);
+    expect(isCloudSyncAllowed('purchase', false)).toBe(true);
   });
 });
 

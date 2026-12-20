@@ -155,27 +155,23 @@ describe('PlansComparison', () => {
     const CUSTOMIZATION = product('price_customization', 999, 'Full Customization');
 
     it.each([
-      ['for sale', [STORAGE, CUSTOMIZATION], false],
-      ['coming soon', [STORAGE], false],
-    ] as const)('follows Full Customization (%s) in the Lifetime card and opens the gift view', (_state, products, customizationPurchased) => {
+      ['for sale', [STORAGE, CUSTOMIZATION]],
+      ['coming soon', [STORAGE]],
+    ] as const)('hides Full Customization (%s) and opens the gift view', (_state, products) => {
       const onGiftCard = vi.fn();
       const onSubscribe = vi.fn();
       render(
         <PlansComparison
           availablePlans={[...WITH_YEARLY, ...products]}
           userPlan='free'
-          customizationPurchased={customizationPurchased}
           onSubscribe={onSubscribe}
           onGiftCard={onGiftCard}
         />,
       );
 
       const card = within(planCard('Lifetime Plan'));
-      const customization = card.getByText(/^Full Customization/);
+      expect(card.queryByText(/^Full Customization/)).toBeNull();
       const giftCard = card.getByRole('button', { name: 'Gift Card' });
-      expect(
-        customization.compareDocumentPosition(giftCard) & Node.DOCUMENT_POSITION_FOLLOWING,
-      ).toBeTruthy();
       expect(card.getAllByRole('button').at(-1)).toBe(giftCard);
 
       fireEvent.click(giftCard);
@@ -198,34 +194,13 @@ describe('PlansComparison', () => {
         />,
       );
 
-    // Owner: "When Full Customization is unlocked, put it at the end of the products".
-    it('an unlocked Full Customization moves to the end, after the Gift Card', () => {
+    // FORK PATCH: the unlock is always on, so the storefront hides its tile.
+    it('keeps Full Customization hidden when unlocked', () => {
       lifetime({ customizationPurchased: true });
 
       const card = within(planCard('Lifetime Plan'));
-      const giftCard = card.getByRole('button', { name: 'Gift Card' });
-      const unlocked = card.getByText('Full Customization (Unlocked)');
-      expect(
-        giftCard.compareDocumentPosition(unlocked) & Node.DOCUMENT_POSITION_FOLLOWING,
-      ).toBeTruthy();
-      expect(card.getAllByRole('button').at(-1)).toBe(giftCard);
-    });
-
-    // Owner: "the unlocked full customization has darker color for other
-    // clickable products, this is counterintuitive".
-    it.each([
-      ['unlocked', [STORAGE, CUSTOMIZATION], true, 'Full Customization (Unlocked)'],
-      ['coming soon', [STORAGE], false, 'Full Customization (Coming Soon)'],
-    ] as const)('a Full Customization tile you cannot tap (%s) is quieter than the ones you can', (_state, products, customizationPurchased, label) => {
-      lifetime({ availablePlans: [...WITH_YEARLY, ...products], customizationPurchased });
-
-      const card = within(planCard('Lifetime Plan'));
-      const status = card.getByText(label).parentElement!;
-      const buyable = card.getByText('1 GB Storage').closest('button')!;
-      // The tiles you can tap carry the tier's fill; this one carries none.
-      expect(buyable.className).toMatch(/bg-emerald-/);
-      expect(status.className).not.toMatch(/bg-emerald-/);
-      expect(status.className).toContain('text-base-content/60');
+      expect(card.queryByText(/^Full Customization/)).toBeNull();
+      expect(card.getByRole('button', { name: 'Gift Card' })).toBeTruthy();
     });
 
     // Owner: "Gift Card also has a price on it (starts from $49.99)".
@@ -248,25 +223,6 @@ describe('PlansComparison', () => {
       expect(
         within(planCard('Lifetime Plan')).getByRole('button', { name: /^Gift Card/ }).textContent,
       ).toBe('Gift Card');
-    });
-
-    // Owner: "Full Customization when unlocked, also has a price on it, which
-    // is used as the price anchor".
-    it('an unlocked Full Customization keeps its price', () => {
-      lifetime({ customizationPurchased: true });
-
-      const unlocked = within(planCard('Lifetime Plan')).getByText('Full Customization (Unlocked)');
-      expect(unlocked.parentElement!.textContent).toBe(`Full Customization (Unlocked)${usd(999)}`);
-    });
-
-    it.each([
-      ['unlocked', [STORAGE, CUSTOMIZATION], true, 'Full Customization (Unlocked)'],
-      ['coming soon', [STORAGE], false, 'Full Customization (Coming Soon)'],
-    ] as const)('sets Full Customization (%s) in the type of the other products', (_state, products, customizationPurchased, label) => {
-      lifetime({ availablePlans: [...WITH_YEARLY, ...products], customizationPurchased });
-
-      const card = within(planCard('Lifetime Plan'));
-      expect(card.getByText(label).className).toBe(card.getByText('1 GB Storage').className);
     });
 
     // The Gift Card view also lists the cards you bought, so it must stay

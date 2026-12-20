@@ -7,29 +7,26 @@ import {
   isAbsOfflineInPlan,
 } from '@/utils/access';
 
+// FORK PATCH: the paywall is disabled, so every plan is allowed.
 describe('isAbsOfflineInPlan', () => {
-  test('any paid plan can download Audiobookshelf books for offline use', () => {
+  test('allows every plan', () => {
     expect(isAbsOfflineInPlan('plus', false)).toBe(true);
     expect(isAbsOfflineInPlan('pro', false)).toBe(true);
-    // A storage-only buyer reports `purchase` without being entitled.
-    expect(isAbsOfflineInPlan('purchase', false)).toBe(false);
-  });
-
-  test('free plan cannot', () => {
-    expect(isAbsOfflineInPlan('free', false)).toBe(false);
+    expect(isAbsOfflineInPlan('purchase', false)).toBe(true);
+    expect(isAbsOfflineInPlan('free', false)).toBe(true);
   });
 });
 
 describe('isAbsOfflineAllowed (premium paywall)', () => {
-  test('offline Audiobookshelf downloads require a paid plan', () => {
+  test('allows every plan', () => {
     expect(ABS_OFFLINE_REQUIRES_PREMIUM).toBe(true);
-    expect(isAbsOfflineAllowed('free', false)).toBe(false);
+    expect(isAbsOfflineAllowed('free', false)).toBe(true);
     expect(isAbsOfflineAllowed('plus', false)).toBe(true);
     expect(isAbsOfflineAllowed('pro', false)).toBe(true);
-    expect(isAbsOfflineAllowed('purchase', false)).toBe(false);
+    expect(isAbsOfflineAllowed('purchase', false)).toBe(true);
   });
 
-  test('entitles a free user who bought Full Customization', () => {
+  test('entitles everyone regardless of the customization flag', () => {
     expect(isAbsOfflineAllowed('free', true)).toBe(true);
   });
 });

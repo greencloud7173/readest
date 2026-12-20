@@ -7,29 +7,26 @@ import {
   isNearbyPairingInPlan,
 } from '@/utils/access';
 
+// FORK PATCH: the paywall is disabled, so every plan is allowed.
 describe('isNearbyPairingInPlan', () => {
-  test('any paid plan can pair Nearby BookDrop devices', () => {
+  test('allows every plan', () => {
     expect(isNearbyPairingInPlan('plus', false)).toBe(true);
     expect(isNearbyPairingInPlan('pro', false)).toBe(true);
-    // A storage-only buyer reports `purchase` without being entitled.
-    expect(isNearbyPairingInPlan('purchase', false)).toBe(false);
-  });
-
-  test('free plan cannot', () => {
-    expect(isNearbyPairingInPlan('free', false)).toBe(false);
+    expect(isNearbyPairingInPlan('purchase', false)).toBe(true);
+    expect(isNearbyPairingInPlan('free', false)).toBe(true);
   });
 });
 
 describe('isNearbyPairingAllowed (premium paywall)', () => {
-  test('pairing for confirmation-free drops requires a paid plan', () => {
+  test('allows every plan', () => {
     expect(NEARBY_PAIRING_REQUIRES_PREMIUM).toBe(true);
-    expect(isNearbyPairingAllowed('free', false)).toBe(false);
+    expect(isNearbyPairingAllowed('free', false)).toBe(true);
     expect(isNearbyPairingAllowed('plus', false)).toBe(true);
     expect(isNearbyPairingAllowed('pro', false)).toBe(true);
-    expect(isNearbyPairingAllowed('purchase', false)).toBe(false);
+    expect(isNearbyPairingAllowed('purchase', false)).toBe(true);
   });
 
-  test('the Full Customization unlock entitles a free user', () => {
+  test('entitles everyone regardless of the customization flag', () => {
     expect(isNearbyPairingAllowed('free', true)).toBe(true);
     expect(isNearbyPairingAllowed('purchase', true)).toBe(true);
   });

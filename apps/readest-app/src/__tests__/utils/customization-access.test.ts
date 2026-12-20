@@ -16,35 +16,24 @@ const mockToken = (claims: Record<string, unknown>) => {
   return 'token';
 };
 
+// FORK PATCH: the unlock is forced on for every account, so the claim value
+// no longer matters.
 describe('getCustomizationPurchased', () => {
-  it('reads the claim minted by custom_access_token_hook', () => {
+  it('is always true regardless of the token claim', () => {
     expect(getCustomizationPurchased(mockToken({ customization_purchased: true }))).toBe(true);
-  });
-
-  it('is false when the claim is absent, so old tokens do not unlock it', () => {
-    expect(getCustomizationPurchased(mockToken({ plan: 'free' }))).toBe(false);
+    expect(getCustomizationPurchased(mockToken({ plan: 'free' }))).toBe(true);
   });
 });
 
+// FORK PATCH: the paywall is disabled — every plan is entitled so all
+// customization features (cloud sync/WebDAV, TTS cache, …) are unlocked.
 describe('isCustomizationAllowed', () => {
-  it('allows an explicit purchase on any plan', () => {
+  it('allows every plan, with or without a purchase', () => {
+    expect(isCustomizationAllowed('free', false)).toBe(true);
     expect(isCustomizationAllowed('free', true)).toBe(true);
-  });
-
-  it('allows subscription tiers without a separate purchase', () => {
     expect(isCustomizationAllowed('plus', false)).toBe(true);
     expect(isCustomizationAllowed('pro', false)).toBe(true);
-  });
-
-  // `getUserProfilePlan` reports 'purchase' for anyone holding ANY one-time
-  // purchase, which is how a storage add-on presents. Treating that as
-  // entitlement would hand Full Customization to every storage buyer.
-  it('does not treat a storage-only buyer as entitled', () => {
-    expect(isCustomizationAllowed('purchase', false)).toBe(false);
-  });
-
-  it('denies a free user who has not bought it', () => {
-    expect(isCustomizationAllowed('free', false)).toBe(false);
+    expect(isCustomizationAllowed('purchase', false)).toBe(true);
   });
 });
 
@@ -94,11 +83,12 @@ describe('isCustomTranslatorAllowed', () => {
     expect(isCustomTranslatorAllowed(mockToken({ customization_purchased: true }))).toBe(true);
   });
 
-  it('denies a free user and a storage-only buyer', () => {
-    expect(isCustomTranslatorAllowed(mockToken({ plan: 'free' }))).toBe(false);
+  // FORK PATCH: every signed-in account has the customization unlock.
+  it('allows a free user and a storage-only buyer', () => {
+    expect(isCustomTranslatorAllowed(mockToken({ plan: 'free' }))).toBe(true);
     expect(
       isCustomTranslatorAllowed(mockToken({ plan: 'free', storage_purchased_bytes: 1e9 })),
-    ).toBe(false);
+    ).toBe(true);
   });
 
   it('denies a signed-out reader', () => {
@@ -112,11 +102,12 @@ describe('isCustomTranslatorAllowed', () => {
 });
 
 describe('isAnkiAllowed', () => {
-  it('needs a paid plan or the customization purchase', () => {
-    expect(isAnkiAllowed('free', false)).toBe(false);
+  // FORK PATCH: the Anki gate funnels through the always-on customization gate.
+  it('allows every plan', () => {
+    expect(isAnkiAllowed('free', false)).toBe(true);
     expect(isAnkiAllowed('plus', false)).toBe(true);
     expect(isAnkiAllowed('pro', false)).toBe(true);
     expect(isAnkiAllowed('free', true)).toBe(true);
-    expect(isAnkiAllowed('purchase', false)).toBe(false);
+    expect(isAnkiAllowed('purchase', false)).toBe(true);
   });
 });

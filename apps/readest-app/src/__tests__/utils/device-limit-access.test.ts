@@ -10,9 +10,11 @@ afterEach(() => {
 });
 
 describe('getDeviceLimit', () => {
-  it('limits the Free plan to three devices', () => {
-    expect(getDeviceLimit(jwt({ plan: 'free' }))).toBe(3);
-    expect(getDeviceLimit(jwt({}))).toBe(3);
+  // FORK PATCH: getCustomizationPurchased() is always true, so the Free plan
+  // inherits the Full Customization unlock's unlimited device count.
+  it('has no limit for the Free plan', () => {
+    expect(getDeviceLimit(jwt({ plan: 'free' }))).toBeNull();
+    expect(getDeviceLimit(jwt({}))).toBeNull();
   });
 
   it.each([

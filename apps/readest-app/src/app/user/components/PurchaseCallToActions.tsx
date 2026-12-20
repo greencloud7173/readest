@@ -41,7 +41,10 @@ const formatPrice = (price: number, currency: string) =>
 const PurchaseCallToActions: React.FC<PurchaseCallToActionsProps> = ({
   plan,
   accent,
-  customizationPurchased = false,
+  // FORK PATCH: the Full Customization unlock is always on, so the
+  // buy / unlocked / coming-soon tile is no longer rendered. The prop is kept
+  // (PlanCard/PlansComparison still pass it) but intentionally unused.
+  customizationPurchased: _customizationPurchased = false,
   giftPrices = [],
   onSubscribe,
   onGiftCard,
@@ -74,31 +77,12 @@ const PurchaseCallToActions: React.FC<PurchaseCallToActionsProps> = ({
   }
 
   const storageProducts = plan.products.filter((product) => product.feature === 'storage');
-  const customizationProducts = plan.products.filter(
-    (product) => product.feature === 'customization',
-  );
 
-  // Owned or not yet sold: set like the tiles beside it but quieter, an
-  // outline with muted text and no fill, so it never looks more tappable than
-  // the tiles that are (owner: "the unlocked full customization has darker
-  // color for other clickable products, this is counterintuitive").
-  const statusTile = (label: string, price?: string) => (
-    <div className='grid grid-cols-1 gap-2'>
-      <div
-        aria-disabled='true'
-        className={clsx(tileClass, 'border-base-content/15 text-base-content/60 border')}
-      >
-        <span className={tileTextClass}>{label}</span>
-        {price && <span className={tilePriceClass}>{price}</span>}
-      </div>
-    </div>
-  );
-
-  // An unlocked Full Customization goes last, below what can still be bought,
-  // and keeps its price as the anchor for the tiles above it.
-  const customization = customizationProducts[0];
-  const customizationPrice =
-    customization && formatPrice(customization.price, customization.currency);
+  // FORK PATCH: with the customization tile gone, a plan that only sells the
+  // unlock has nothing left to show besides the Gift Card entry.
+  if (storageProducts.length === 0) {
+    return giftCardButton || null;
+  }
 
   return (
     <div className='flex flex-col gap-4'>
@@ -116,28 +100,7 @@ const PurchaseCallToActions: React.FC<PurchaseCallToActionsProps> = ({
           ))}
         </div>
       )}
-
-      {customizationPurchased ? null : customizationProducts.length > 0 ? (
-        <div className='grid grid-cols-1 gap-2'>
-          {customizationProducts.map((product) => (
-            <button
-              key={product.id}
-              onClick={() => onSubscribe(product.id, 'purchase')}
-              className={clsx(productButtonClass, accent.tile)}
-            >
-              <span className={tileTextClass}>{_(product.name)}</span>
-              <span className={tilePriceClass}>{formatPrice(product.price, product.currency)}</span>
-            </button>
-          ))}
-        </div>
-      ) : (
-        statusTile(`${_('Full Customization')} (${_('Coming Soon')})`)
-      )}
-
       {giftCardButton}
-
-      {customizationPurchased &&
-        statusTile(`${_('Full Customization')} (${_('Unlocked')})`, customizationPrice)}
     </div>
   );
 };

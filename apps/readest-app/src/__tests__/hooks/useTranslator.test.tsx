@@ -128,11 +128,11 @@ describe('custom translators in the registry and useTranslator', () => {
     expect(isTranslatorAvailable(builtIn, true, false)).toBe(true);
   });
 
-  it('falls back to a built-in translator for a free user who picked a custom one', async () => {
+  // FORK PATCH: a signed-in free user keeps the custom translator they picked.
+  it('keeps a custom translator for a free user', async () => {
     auth.token = sessionToken({ plan: 'free' });
     const { result } = renderHook(() => useTranslator({ provider: 'custom:llm' }));
-    await waitFor(() => expect(result.current.translator).toBeDefined());
-    expect(result.current.translator!.name.startsWith('custom:')).toBe(false);
+    await waitFor(() => expect(result.current.translator?.name).toBe('custom:llm'));
   });
 
   it('falls back to a built-in translator when signed out', async () => {

@@ -163,11 +163,16 @@ export const isNearbyPairingAllowed = (plan: UserPlan, customizationPurchased: b
  * Whether the account has bought the Full Customization unlock, as minted into
  * the access token by `custom_access_token_hook`. Absent on tokens issued
  * before the claim existed, which reads as not purchased.
+ *
+ * FORK PATCH: this build unlocks every customization feature for everyone, so
+ * the claim is reported as always owned. This keeps the UI (upgrade cards,
+ * Premium badges) in the "already entitled" state. Restore the original body
+ * when syncing with upstream:
+ *
+ *   const data = jwtDecode<Token>(token) || {};
+ *   return data['customization_purchased'] === true;
  */
-export const getCustomizationPurchased = (token: string): boolean => {
-  const data = jwtDecode<Token>(token) || {};
-  return data['customization_purchased'] === true;
-};
+export const getCustomizationPurchased = (_token: string): boolean => true;
 
 /**
  * Plans that carry the premium feature set without a separate purchase.
@@ -195,9 +200,20 @@ export const isSelfHosted = (): boolean =>
 /**
  * The single gate for premium features: a self-hosted deployment, a paid
  * subscription, or the Full Customization unlock bought outright.
+ *
+ * FORK PATCH: always allowed. Every derived gate funnels through here —
+ * third-party cloud sync (WebDAV / Google Drive / S3), the offline TTS audio
+ * cache, offline Audiobookshelf downloads, nearby pairing, and email-in — so
+ * returning `true` unlocks all of them without a purchase or subscription.
+ * Account sync (Readest Cloud) and the server-side plan/quota logic are
+ * untouched. Restore the original body when syncing with upstream:
+ *
+ *   isSelfHosted() || customizationPurchased || PREMIUM_PLANS.includes(plan);
  */
-export const isCustomizationAllowed = (plan: UserPlan, customizationPurchased: boolean): boolean =>
-  isSelfHosted() || customizationPurchased || PREMIUM_PLANS.includes(plan);
+export const isCustomizationAllowed = (
+  _plan: UserPlan,
+  _customizationPurchased: boolean,
+): boolean => true;
 
 /**
  * How many devices the account may sign in to sync on: three on the Free
