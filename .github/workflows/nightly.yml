@@ -79,10 +79,10 @@ jobs:
             release: macos
             arch: aarch64
             rust_target: x86_64-apple-darwin,aarch64-apple-darwin
-            # --config layers the iCloud overlay (Developer ID provisioning
-            # profile + entitlements) onto the direct-distribution build; see
-            # src-tauri/tauri.macos-nonestore.conf.json.
-            args: '--target universal-apple-darwin --config src-tauri/tauri.macos-nonestore.conf.json'
+            # Fork builds have no Developer ID. The signing step below creates
+            # a plain ad-hoc bundle; never layer the Developer ID provisioning
+            # profile/iCloud entitlements overlay onto it.
+            args: '--target universal-apple-darwin'
           - os: windows-latest
             release: windows
             arch: x86_64
@@ -323,9 +323,9 @@ jobs:
           STRACE_MODE: '0'
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          # No paid Apple Developer ID is configured for this fork. Ad-hoc
-          # signing keeps Apple Silicon builds runnable without attempting to
-          # import an empty certificate from the workflow environment.
+          # No paid Apple Developer ID is configured for this fork. A plain
+          # ad-hoc signature produces a valid bundle that Gatekeeper offers
+          # through Privacy & Security > Open Anyway after download.
           APPLE_SIGNING_IDENTITY: '-'
           NODE_OPTIONS: '--max-old-space-size=8192'
         run: |
@@ -333,6 +333,11 @@ jobs:
           node -e "const f='apps/readest-app/package.json';const j=require('./'+f);j.version='${version}';require('fs').writeFileSync(f, JSON.stringify(j,null,2)+'\n')"
           cd apps/readest-app
           pnpm tauri build ${{ matrix.config.args }}
+
+      - name: verify macOS ad-hoc bundle
+        if: matrix.config.release == 'macos'
+        shell: bash
+        run: .github/scripts/verify-macos-adhoc-app.sh target/universal-apple-darwin/release/bundle/macos/Readest.app
 
       # quick-sharun skips what it cannot find without failing; catch that
       # before it ships.
