@@ -1,25 +1,31 @@
 import * as CFI from 'foliate-js/epubcfi.js';
 import { emit, listen } from '@tauri-apps/api/event';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import { create } from 'zustand';
 import {
   getAITranslator,
   isAIAvailable,
   isAICallsUsedUp,
+  READEST_CLOUD_AI,
 } from '@/services/dictionaries/providers/contextProvider';
 import { BUILTIN_PROVIDER_IDS } from '@/services/dictionaries/types';
-import environmentConfig, { isTauriAppPlatform } from '@/services/environment';
+import environmentConfig, { isTauriAppPlatform, isWebAppPlatform } from '@/services/environment';
 import { prepareOnDevice } from '@/services/translators/custom/onDevice';
 import { resolveTargetLang } from '@/services/translators/utils';
 import { useBookDataStore } from '@/store/bookDataStore';
 import { useCustomDictionaryStore } from '@/store/customDictionaryStore';
+import { getLLMTranslators, useCustomTranslatorStore } from '@/store/customTranslatorStore';
 import { useLibraryStore } from '@/store/libraryStore';
 import { getBookProgress } from '@/store/readerProgressStore';
 import { useReaderStore } from '@/store/readerStore';
+import { useSettingsStore } from '@/store/settingsStore';
 import type { Book } from '@/types/book';
 import type { AppService } from '@/types/system';
 import type { CustomTranslator } from '@/types/translation';
 import { getSeriesIndex } from '@/utils/book';
+import { eventDispatcher } from '@/utils/event';
 import { getTargetLang, stubTranslation as _ } from '@/utils/misc';
+import { hasTool } from '@/utils/annotationToolbar';
 import type { XRayPassage } from './bookText';
 import type { XRayMention, XRayMentions } from './mentions';
 import {
@@ -28,11 +34,13 @@ import {
   getXRay,
   getXRayEnd,
   getXRayGeneration,
+  invalidateXRay,
   readXRay,
+  readShelfXRay,
   replaceXRay,
   saveXRayBatch,
 } from './store';
-import { seriesXRay, withSeries } from './series';
+import { sameBookHashes, seriesXRay, withSeries } from './series';
 import type { XRay } from './snapshot';
 import { estimateTokens } from './tokens';
 
@@ -50,6 +58,20 @@ const AUTO_UPDATE_TOKENS = 10 * BATCH_TOKENS;
 const IN_FLIGHT = 4;
 /** Names already in the X-Ray to send with it, the latest ones. */
 const KNOWN_NAMES = 200;
+
+/** Continue from the selected translator, wrapping once. Cloud never participates. */
+const fallbacksFor = (id: string) => {
+  if (id === READEST_CLOUD_AI || !useCustomDictionaryStore.getState().settings.xrayFallback)
+    return [];
+  const ids = getLLMTranslators().map((t) => t.id);
+  const index = ids.indexOf(id);
+  return index < 0 ? [] : [...ids.slice(index + 1), ...ids.slice(0, index)];
+};
+
+const getFallback = (id: string) =>
+  useCustomDictionaryStore.getState().settings.xrayFallback
+    ? getLLMTranslators().find((t) => t.id === id)
+    : undefined;
 
 /** Where the X-Ray ended, and the page, when reading on found it too far behind. */
 interface XRayBehind {
@@ -86,10 +108,12 @@ const bookHashOf = (bookKey: string) => bookKey.split('-')[0]!;
 /** X-Ray is set up here, and on: as a dictionary, as a tool, or reading on while reading. */
 const isXRayOn = (bookKey: string) => {
   const { providerEnabled, xrayAutoUpdate } = useCustomDictionaryStore.getState().settings;
-  const tools = useReaderStore.getState().getViewSettings(bookKey)?.annotationToolbarItems;
+  const viewSettings = useReaderStore.getState().getViewSettings(bookKey);
   return (
     isXRayAvailable() &&
-    (!!providerEnabled[BUILTIN_PROVIDER_IDS.xray] || !!xrayAutoUpdate || !!tools?.includes('xray'))
+    (!!providerEnabled[BUILTIN_PROVIDER_IDS.xray] ||
+      !!xrayAutoUpdate ||
+      hasTool(viewSettings, 'xray'))
   );
 };
 
@@ -147,17 +171,59 @@ const earlierInSeries = (bookKey: string): string[] => {
     .map(({ hash }) => hash);
 };
 
+// The open book can change after each batch without changing its shelf peers.
+const shelves = new Map<
+  string,
+  { hashes: string[]; xray: Promise<XRay | null>; unsubscribe: () => void }
+>();
+
+export const forgetShelfXRay = (bookKey: string) => {
+  shelves.get(bookKey)?.unsubscribe();
+  shelves.delete(bookKey);
+};
+
+export const isCurrentShelfXRay = (bookKey: string, request: Promise<XRay | null>) =>
+  shelves.get(bookKey)?.xray === request;
+
+export const getShelfXRay = (bookKey: string, hashes: string[]) => {
+  if (!useReaderStore.getState().viewStates[bookKey]) return Promise.resolve(null);
+  const previous = shelves.get(bookKey);
+  if (previous && sameBookHashes(previous.hashes, hashes)) return previous.xray;
+  const xray = environmentConfig.getAppService().then((app) => readShelfXRay(app, hashes));
+  previous?.unsubscribe();
+  const stopReader = useReaderStore.subscribe(({ viewStates }) => {
+    if (!viewStates[bookKey] || isXRaySpoilerFree(bookKey)) forgetShelfXRay(bookKey);
+  });
+  const stopSettings = useSettingsStore.subscribe((state, previous) => {
+    if (state.settings.bookshelves !== previous.settings.bookshelves) forgetShelfXRay(bookKey);
+  });
+  shelves.set(bookKey, {
+    hashes,
+    xray,
+    unsubscribe: () => {
+      stopReader();
+      stopSettings();
+    },
+  });
+  xray.catch(() => {
+    if (isCurrentShelfXRay(bookKey, xray)) forgetShelfXRay(bookKey);
+  });
+  return xray;
+};
+
 // What the earlier books of the open series say, read once, and again after
 // one of them changes.
 let series: { hashes: string[]; xray: Promise<XRay | null> } | null = null;
 
 /** Tells the X-Ray on screen that the X-Ray of a book changed. */
 const bump = (bookHash: string) => {
+  for (const [key, shelf] of shelves) if (shelf.hashes.includes(bookHash)) forgetShelfXRay(key);
   if (series?.hashes.includes(bookHash)) series = null;
   useXRayStore.setState(({ revision }) => ({ revision: revision + 1 }));
 };
 
 export const __resetXRaySeriesForTests = () => {
+  for (const key of shelves.keys()) forgetShelfXRay(key);
   series = null;
 };
 
@@ -165,7 +231,7 @@ export const __resetXRaySeriesForTests = () => {
 const getSeriesXRay = (bookKey: string): Promise<XRay | null> => {
   const hashes = earlierInSeries(bookKey);
   if (!hashes.length) return Promise.resolve(null);
-  if (series?.hashes.join('\n') !== hashes.join('\n')) {
+  if (!series || !sameBookHashes(series.hashes, hashes)) {
     const xray = environmentConfig.getAppService().then(async (appService) => {
       const books = await Promise.all(hashes.map((hash) => readXRay(appService, hash)));
       return books.some((batches) => batches.length) ? seriesXRay(books) : null;
@@ -179,16 +245,37 @@ const getSeriesXRay = (bookKey: string): Promise<XRay | null> => {
   return series.xray;
 };
 
+// The page a quote or a mention was opened from, by open book.
+const openedFrom = new Map<string, string>();
+
+/**
+ * How far an open book was read: its current page, or the one the reader left
+ * for a quote while they are before it. Without that, a look at where a
+ * character first came up would empty the X-Ray that led there.
+ */
+const getReadLocation = (bookKey: string): string | undefined => {
+  const location = getBookProgress(bookKey)?.location;
+  const from = openedFrom.get(bookKey);
+  return location && from && CFI.compare(from, location) > 0 ? from : location;
+};
+
+/** Past the page they left for a quote, the X-Ray goes with the reader again. */
+export const endQuoteVisit = (bookKey: string, location: string) => {
+  const from = openedFrom.get(bookKey);
+  if (from && CFI.compare(location, from) > 0) openedFrom.delete(bookKey);
+};
+
 // The X-Ray last shown with its series, while neither has changed.
 let shown: { own: XRay | null; series: XRay; xray: XRay } | null = null;
 
 /**
- * The X-Ray of an open book, up to its current page unless it isn't
+ * The X-Ray of an open book, up to where it was read unless it isn't
  * spoiler-free, followed by what the earlier books of its series say.
  */
 export const getBookXRay = async (bookKey: string): Promise<XRay | null> => {
-  const location = getBookProgress(bookKey)?.location;
+  const location = getReadLocation(bookKey);
   if (!location) return null;
+  getTabs();
   const end = isXRaySpoilerFree(bookKey) ? location : undefined;
   const appService = await environmentConfig.getAppService();
   const [own, earlier] = await Promise.all([
@@ -203,7 +290,7 @@ export const getBookXRay = async (bookKey: string): Promise<XRay | null> => {
 };
 
 /**
- * Where an open book mentions any of `names`, up to its current page, or in
+ * Where an open book mentions any of `names`, up to where it was read, or in
  * the whole book with Spoiler-Free off. Asks no AI.
  */
 export const getBookMentions = async (
@@ -211,15 +298,34 @@ export const getBookMentions = async (
   names: readonly string[],
   limit: number,
 ): Promise<XRayMentions> => {
-  const location = getBookProgress(bookKey)?.location;
+  const location = getReadLocation(bookKey);
   const bookDoc = useBookDataStore.getState().getBookData(bookKey)?.bookDoc;
   if (!location || !bookDoc) return { count: 0, mentions: [] };
   const { findMentions } = await import('./mentions');
   return findMentions(bookDoc, isXRaySpoilerFree(bookKey) ? location : undefined, names, limit);
 };
 
-export const openQuote = (bookKey: string, cfi: string) =>
-  useReaderStore.getState().getView(bookKey)?.goTo(cfi);
+/** How often an open book mentions each of `characters` from its current page on, by id. Asks no AI. */
+export const countBookMentions = async (
+  bookKey: string,
+  characters: readonly { id: string; name: string; aliases: string[] }[],
+): Promise<Map<string, number>> => {
+  const location = getBookProgress(bookKey)?.location;
+  const bookDoc = useBookDataStore.getState().getBookData(bookKey)?.bookDoc;
+  if (!location || !bookDoc) return new Map();
+  const { countMentions } = await import('./mentions');
+  const people = characters.map(({ name, aliases }) => [name, ...aliases]);
+  const counts = await countMentions(bookDoc, location, people);
+  return new Map(characters.map(({ id }, i) => [id, counts[i]!]));
+};
+
+/** Shows a quote in the book: an unpinned Notebook closes, and Go Back returns to where reading was. */
+export const openQuote = (bookKey: string, cfi: string) => {
+  const from = getReadLocation(bookKey);
+  if (from) openedFrom.set(bookKey, from);
+  eventDispatcher.dispatch('navigate', { bookKey, cfi });
+  useReaderStore.getState().getView(bookKey)?.goTo(cfi, { focus: true, step: 'xray' });
+};
 
 export const openMention = async (bookKey: string, mention: XRayMention) => {
   const bookDoc = useBookDataStore.getState().getBookData(bookKey)?.bookDoc;
@@ -234,6 +340,39 @@ const purged = new WeakSet<AbortController>();
 
 const STOPPED = 'stopped';
 const PURGED_EVENT = 'book-xray-purged';
+const CHANGED_EVENT = 'book-xray-changed';
+let tabs: BroadcastChannel | undefined;
+
+const refreshPeer = (hash: string) => {
+  if (invalidateXRay(hash) || series?.hashes.includes(hash)) return bump(hash);
+  for (const shelf of shelves.values()) {
+    if (shelf.hashes.includes(hash)) return bump(hash);
+  }
+};
+
+const getTabs = () => {
+  if (
+    typeof window === 'undefined' ||
+    isTauriAppPlatform() ||
+    !isWebAppPlatform() ||
+    typeof BroadcastChannel === 'undefined'
+  )
+    return;
+  if (!tabs) {
+    tabs = new BroadcastChannel(CHANGED_EVENT);
+    tabs.onmessage = ({ data }) => refreshPeer(data);
+  }
+  return tabs;
+};
+
+const notifyPeers = (bookHash: string) => {
+  getTabs()?.postMessage(bookHash);
+  if (isTauriAppPlatform()) {
+    void emit(CHANGED_EVENT, { bookHash, sourceLabel: getCurrentWindow().label }).catch((err) =>
+      console.warn('Failed to notify other windows of an X-Ray change', err),
+    );
+  }
+};
 
 export const stopXRayUpdate = (bookKey: string) =>
   controllers.get(bookHashOf(bookKey))?.abort(STOPPED);
@@ -263,6 +402,7 @@ export const purgeBookXRay = async (appService: AppService, bookHash: string) =>
   try {
     await dropXRay(appService, bookHash);
   } finally {
+    getTabs()?.postMessage(bookHash);
     if (appService.hasWindow) {
       void emit(PURGED_EVENT, bookHash).catch((err) =>
         console.warn('Failed to send an X-Ray purge to other windows', err),
@@ -276,6 +416,9 @@ export const purgeBookXRay = async (appService: AppService, bookHash: string) =>
 // The Tauri static export also loads this module in Node, where there is no
 // window.
 if (isTauriAppPlatform() && typeof window !== 'undefined') {
+  void listen<{ bookHash: string; sourceLabel: string }>(CHANGED_EVENT, ({ payload }) => {
+    if (payload.sourceLabel !== getCurrentWindow().label) refreshPeer(payload.bookHash);
+  });
   void listen<string>(PURGED_EVENT, ({ payload: bookHash }) => {
     void environmentConfig
       .getAppService()
@@ -314,7 +457,10 @@ export const syncBookXRay = async (bookKey: string): Promise<void> => {
   try {
     if (!isXRayOn(bookKey)) return;
     for (const bookHash of [bookHashOf(bookKey), ...earlierInSeries(bookKey)]) {
-      if (await syncXRayOf(bookHash)) bump(bookHash);
+      if (await syncXRayOf(bookHash)) {
+        bump(bookHash);
+        notifyPeers(bookHash);
+      }
     }
   } catch (err) {
     console.warn('X-Ray sync failed', err);
@@ -346,6 +492,7 @@ export const clearBookXRay = async (
     unlock();
   }
   bump(bookHash);
+  notifyPeers(bookHash);
   void syncBookXRay(bookKey);
 };
 
@@ -394,13 +541,7 @@ export const updateXRay = async (
     const appService = await environmentConfig.getAppService();
     const { translateTargetLang } = useReaderStore.getState().getViewSettings(bookKey) ?? {};
     const targetLang = resolveTargetLang(translateTargetLang, book) || getTargetLang();
-    const onDevice = translator.type === 'apple-intelligence';
-    const limitKey = `${translator.baseUrl}\n${translator.model}`;
-    let batchTokens = Math.min(
-      // A quarter of the model's window: the prompt and the reply need room too.
-      onDevice ? (await prepareOnDevice(targetLang)).contextSize / 4 : BATCH_TOKENS,
-      batchLimits.get(limitKey) ?? Infinity,
-    );
+    const fallbacks = fallbacksFor(translator.id);
     const input = {
       bookTitle: book.title,
       bookAuthor: book.author,
@@ -414,17 +555,44 @@ export const updateXRay = async (
         getXRayEnd(appService, bookHash),
         getSeriesXRay(bookKey),
       ]);
-    const shorten = (tooLong: number) => {
-      // The last batch before the page can be short: one of half a batch or
-      // less that breaks is no sign that a batch is too long.
-      if (tooLong <= batchTokens / 2) return;
-      batchTokens = Math.min(
-        batchTokens,
-        Math.max(MIN_TOKENS, tooLong / 2),
-        batchLimits.get(limitKey) ?? Infinity,
-      );
-      batchLimits.set(limitKey, batchTokens);
+    const prepare = async (provider: CustomTranslator) => {
+      const onDevice = provider.type === 'apple-intelligence';
+      const key = `${provider.baseUrl}\n${provider.model}`;
+      let limit = BATCH_TOKENS;
+      if (onDevice) {
+        // A quarter of the model's window: the prompt and the reply need room too.
+        limit = (await prepareOnDevice(targetLang)).contextSize / 4;
+      }
+      const model = {
+        provider,
+        onDevice,
+        get tokens() {
+          return Math.min(limit, batchLimits.get(key) ?? Infinity);
+        },
+        shorten(tooLong: number) {
+          // A short last batch before the page says little about the limit.
+          const budget = model.tokens;
+          if (tooLong <= budget / 2) return;
+          batchLimits.set(key, Math.min(budget, Math.max(MIN_TOKENS, tooLong / 2)));
+        },
+      };
+      return model;
     };
+    const next = async (error: unknown) => {
+      while (fallbacks.length) {
+        signal.throwIfAborted();
+        const other = getFallback(fallbacks.shift()!);
+        if (!other) continue;
+        try {
+          return await prepare(other);
+        } catch (err) {
+          // The on-device model may not support this language.
+          error = err;
+        }
+      }
+      throw error;
+    };
+    let current = await prepare(translator).catch(next);
     // The book's own names last, so they are the latest, those of earlier books too.
     const known = new Set(earlier?.entities.map(({ name }) => name));
     for (const name of names) {
@@ -439,21 +607,56 @@ export const updateXRay = async (
       const passages = batch;
       batch = [];
       tokens = 0;
-      if (inFlight.length === (onDevice ? 1 : IN_FLIGHT)) await inFlight.shift();
+      while (inFlight.length >= (current.onDevice ? 1 : IN_FLIGHT)) await inFlight.shift();
       const recent = [...known].slice(-KNOWN_NAMES);
+      const previous = saved;
+      // Keep the primary limit for this batch's own halves. The next batch and
+      // every fallback request use the latest limit for their model.
+      let tried = current.provider.id === translator.id ? { ...current } : current;
+      const check = () => {
+        const live = getFallback(tried.provider.id);
+        if (!live) controller.abort(STOPPED);
+        return live;
+      };
+      let unsubscribe: (() => void) | undefined;
+      const resolve = async () => {
+        if (tried.provider.id === translator.id) return tried;
+        // Also stop requests already in flight, including retries inside the SDK.
+        if (!unsubscribe) {
+          const offSettings = useCustomDictionaryStore.subscribe(check);
+          const offTranslators = useCustomTranslatorStore.subscribe(check);
+          unsubscribe = () => {
+            offSettings();
+            offTranslators();
+          };
+        }
+        for (;;) {
+          const live = check();
+          if (!live) throw STOPPED;
+          if (live === tried.provider) return tried;
+          const updated = await prepare(live);
+          if (tried === current) current = updated;
+          tried = updated;
+        }
+      };
+      const retry = async (error: unknown) => {
+        // If several batches failed together, the first picks the next translator.
+        await previous;
+        signal.throwIfAborted();
+        if (tried.provider.id === current.provider.id) current = await next(error);
+        tried = current;
+      };
       const extracted = extractXRay(
-        translator,
+        { resolve, retry },
         passages,
         recent,
         input,
         signal,
         maxOutputTokens,
-        shorten,
-      );
+      ).finally(() => unsubscribe?.());
       extracted.catch(() => {});
-      // Saved in reading order, so that what is stored has no gaps; a failure
-      // keeps the ones before it and stops the ones after.
-      saved = saved.then(async () => {
+      // Save in reading order, only once every part of the batch succeeded.
+      saved = previous.then(async () => {
         const data = await extracted;
         signal.throwIfAborted();
         const last = passages.at(-1)!;
@@ -474,7 +677,7 @@ export const updateXRay = async (
       for await (const passage of passages) {
         signal.throwIfAborted();
         const size = estimateTokens(passage.text);
-        if (batch.length && tokens + size > batchTokens) await flush();
+        if (batch.length && tokens + size > current.tokens) await flush();
         batch.push(passage);
         tokens += size;
         last = passage.position;
@@ -533,5 +736,8 @@ export const updateXRay = async (
     controllers.delete(bookHash);
     setUpdate({ running: false, error, behind });
   }
-  if (saves && !purged.has(controller)) void syncBookXRay(bookKey);
+  if (saves && !purged.has(controller)) {
+    notifyPeers(bookHash);
+    void syncBookXRay(bookKey);
+  }
 };

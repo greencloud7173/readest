@@ -252,6 +252,57 @@ describe('ReaderContent window close', () => {
     expect(h.navigate).toHaveBeenCalledOnce();
   });
 
+  describe('reading on with the next book of the series (#9242)', () => {
+    const next = { ...book, hash: 'h2', title: 'Next' };
+    const { initViewState } = useReaderStore.getState();
+    const openNext = vi.fn(async () => {});
+    beforeEach(() => {
+      useLibraryStore.getState().setLibrary([book, next]);
+      useReaderStore.setState({ initViewState: openNext });
+    });
+    afterEach(() => {
+      openNext.mockReset();
+      useReaderStore.setState({ initViewState });
+    });
+    const readOn = () => act(() => eventDispatcher.dispatch('read-next-book', { bookHash: 'h2' }));
+
+    test('saves the finished book, then takes its place in the same history entry', async () => {
+      const stopReadAloud = vi.fn();
+      eventDispatcher.on('tts-stop', stopReadAloud);
+      render(<ReaderContent settings={{} as SystemSettings} />);
+      await waitFor(() => expect(h.onCloseWindow).toHaveBeenCalled());
+      await readOn();
+      eventDispatcher.off('tts-stop', stopReadAloud);
+      expect(stopReadAloud.mock.calls.map(([event]) => event.detail)).toEqual([
+        { bookKey: 'h1-k1' },
+      ]);
+
+      const saved = h.appService.saveLibraryBooks.mock.calls.at(-1)![0] as Book[];
+      expect(saved.find((b) => b.hash === 'h1')?.progress).toEqual([29, 39]);
+      const { bookKeys, viewStates } = useReaderStore.getState();
+      expect(bookKeys).toEqual([expect.stringMatching(/^h2-/)]);
+      expect(viewStates['h1-k1']).toBeUndefined();
+      expect(openNext).toHaveBeenCalledExactlyOnceWith(h.envConfig, 'h2', bookKeys[0], true);
+      expect(h.navigate).toHaveBeenCalledExactlyOnceWith(
+        expect.stringMatching(/^\/reader(\/|\?ids=)h2$/),
+        expect.anything(),
+      );
+    });
+
+    test('stays when notebook text is not saved yet', async () => {
+      render(<ReaderContent settings={{} as SystemSettings} />);
+      await waitFor(() => expect(h.onCloseWindow).toHaveBeenCalled());
+      h.notebookSaved.mockReturnValueOnce(false);
+      await readOn();
+
+      expect(useReaderStore.getState().viewStates['h1-k1']).toBeDefined();
+      expect(openNext).not.toHaveBeenCalled();
+      await readOn();
+      expect(openNext).toHaveBeenCalledOnce();
+      expect(h.navigate).toHaveBeenCalledOnce();
+    });
+  });
+
   // An answer typed in the book's own form fields reaches the store a second
   // after the last keystroke; one typed just before closing must make this save.
   test('saves form answers still waiting for the pause', async () => {
@@ -362,6 +413,31 @@ describe('ReaderContent subscriptions', () => {
       useBookDataStore.setState((state) => ({
         booksData: { ...state.booksData, h1: { ...state.booksData['h1']!, bookDoc: null } },
       })),
+    );
+    expect(onRender).toHaveBeenCalled();
+    expect(container.querySelector('.reader-content')).toBeNull();
+  });
+
+  // An opening book updates its view state many times (loading, progress, the view); the reader
+  // below re-renders only when the first book's view settings come or go
+  test('a view state update does not re-render it; view settings going away does', async () => {
+    const onRender = vi.fn();
+    const { container } = render(
+      <Profiler id='reader' onRender={onRender}>
+        <ReaderContent settings={{} as SystemSettings} />
+      </Profiler>,
+    );
+    await waitFor(() => expect(container.querySelector('.reader-content')).not.toBeNull());
+    await act(async () => {});
+    onRender.mockClear();
+    const viewState = useReaderStore.getState().viewStates['h1-k1']!;
+    act(() =>
+      useReaderStore.setState({ viewStates: { 'h1-k1': { ...viewState, loading: false } } }),
+    );
+    act(() => useReaderStore.setState({ hoveredBookKey: 'h1-k1' }));
+    expect(onRender).not.toHaveBeenCalled();
+    act(() =>
+      useReaderStore.setState({ viewStates: { 'h1-k1': { ...viewState, viewSettings: null } } }),
     );
     expect(onRender).toHaveBeenCalled();
     expect(container.querySelector('.reader-content')).toBeNull();

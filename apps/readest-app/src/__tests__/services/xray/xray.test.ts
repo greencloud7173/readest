@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({
   token: 'token' as string | null,
@@ -13,6 +15,7 @@ const h = vi.hoisted(() => ({
   spoilerFree: true,
   targetLang: 'de',
   location: '',
+  goTo: vi.fn(),
   generateChatText: vi.fn(),
   bookData: {} as Record<string, unknown>,
   appService: {} as Record<string, unknown>,
@@ -48,15 +51,23 @@ vi.mock('@/store/bookDataStore', () => ({
 }));
 vi.mock('@/store/readerStore', () => ({
   useReaderStore: {
+    subscribe: () => () => {},
     getState: () => ({
+      viewStates: { 'other-1': {} },
       getViewSettings: () => ({
         translateTargetLang: h.targetLang,
         xraySpoilerFree: h.spoilerFree,
       }),
+      getView: () => ({ goTo: h.goTo }),
     }),
   },
 }));
 
+import { HlcGenerator } from '@/libs/crdt';
+import { createBookshelf, defaultBookshelves } from '@/services/bookshelves/definitions';
+import { applyBookshelfDraft } from '@/services/bookshelves/state';
+import { useLibraryStore } from '@/store/libraryStore';
+import { useSettingsStore } from '@/store/settingsStore';
 import { migrate } from '@/services/database/migrate';
 import { getMigrations } from '@/services/database/migrations';
 import { NodeDatabaseService } from '@/services/database/nodeDatabaseService';
@@ -65,20 +76,27 @@ import { readPassages, type XRayPassage } from '@/services/xray/bookText';
 import { extractXRay, groundXRay } from '@/services/xray/extract';
 import { estimateTokens } from '@/services/xray/tokens';
 import { XRay } from '@/services/xray/snapshot';
-import { cfiOfMention, findMentions } from '@/services/xray/mentions';
+import { cfiOfMention, countMentions, findMentions } from '@/services/xray/mentions';
+import { getDisplayXRay } from '@/services/xray/shelves';
 import { __resetXRayStoreForTests } from '@/services/xray/store';
 import {
+  __resetXRaySeriesForTests,
   clearBookXRay,
+  countBookMentions,
+  endQuoteVisit,
   getBookMentions,
   getBookXRay,
+  openMention,
+  openQuote,
   stopXRayUpdate,
   updateXRay,
   useXRayStore,
 } from '@/services/xray/xrayService';
 import type { XRayData } from '@/services/xray/types';
-import type { BookDoc } from '@/libs/document';
+import { type BookDoc, DocumentLoader } from '@/libs/document';
 import { useCustomDictionaryStore } from '@/store/customDictionaryStore';
 import { useCustomTranslatorStore } from '@/store/customTranslatorStore';
+import { eventDispatcher } from '@/utils/event';
 
 const BOOK = 'hash-1';
 const mergeXRay = (batches: XRayData[]) => {
@@ -157,6 +175,61 @@ describe('a book without text, such as a comic', () => {
   });
 });
 
+describe('counting mentions', () => {
+  it('reads on from the page, then back, until it has enough', async () => {
+    // About 130,000 characters each.
+    const names = ['Anna', 'Boris', 'Clara', 'Dmitri', 'Elena'];
+    const long = createBook(
+      1,
+      names.map((name) => `${name} left. `.padEnd(130_000, 'and so on ')),
+    );
+    const people = names.map((name) => [name]);
+    const readFrom = async (section: number) => {
+      long.parsed.length = 0;
+      return [await countMentions(long.bookDoc, pageAt(section), people), [...long.parsed]];
+    };
+    expect(await readFrom(1)).toEqual([
+      [0, 1, 1, 1, 0],
+      [1, 2, 3],
+    ]);
+    expect(await readFrom(4)).toEqual([
+      [0, 0, 1, 1, 1],
+      [4, 3, 2],
+    ]);
+  });
+
+  it('stops within a chapter that is longer than enough', async () => {
+    const whole = createBook(1, [`${'Anna left. '.padEnd(300_000, 'and so on ')} Boris stayed.`]);
+    await expect(countMentions(whole.bookDoc, pageAt(0), [['Anna'], ['Boris']])).resolves.toEqual([
+      1, 0,
+    ]);
+    // Where it stops, a part of a name is no name, and a whole one is.
+    const cut = (names: string) =>
+      countMentions(createBook(1, [`${'x '.repeat(149_999)}${names} left.`]).bookDoc, pageAt(0), [
+        ['Bo'],
+        ['Bor'],
+      ]);
+    await expect(cut('Boris')).resolves.toEqual([0, 0]);
+    await expect(cut('Bor')).resolves.toEqual([0, 0]);
+    await expect(cut('Bo')).resolves.toEqual([1, 0]);
+  });
+
+  it('counts by id, for the open book', async () => {
+    h.bookData['bookDoc'] = createBook(60).bookDoc;
+    h.location = pageAt(1);
+    const cast = [
+      { id: 'a', name: 'Anna', aliases: [] },
+      { id: 'b', name: 'Borya', aliases: ['Boris'] },
+      { id: 'c', name: 'Clara', aliases: [] },
+    ];
+    expect([...(await countBookMentions(BOOK, cast))]).toEqual([
+      ['a', 180],
+      ['b', 180],
+      ['c', 0],
+    ]);
+  });
+});
+
 describe('front matter', () => {
   it('is left out of passages and mentions', async () => {
     const pages = [
@@ -187,6 +260,9 @@ describe('front matter', () => {
     const { count, mentions } = await findMentions(bookDoc, pageAt(4, 5), ['Anna'], 5);
     expect(count).toBe(3);
     expect(mentions[0]!.text).toBe('About Anna');
+    await expect(
+      countMentions(bookDoc, pageAt(4, 5), [['Anna'], ['Bo', 'Boris'], ['Ivan']]),
+    ).resolves.toEqual([3, 1, 0]);
   });
 
   it('keeps a story that starts at the first section', async () => {
@@ -294,6 +370,20 @@ describe('groundXRay', () => {
     expect(data.entities.map(({ name }) => name)).toEqual(['Anna']);
     expect(data.entities[0]!.quotes).toEqual([{ text: 'Anna met Boris.', cfi: 'cfi-5' }]);
     expect(data.events).toEqual([]);
+  });
+
+  it('keeps the gender of a character, where the reply gives one', () => {
+    const { entities } = groundXRay(
+      {
+        entities: [
+          { ...entity('Anna', 'Anna met Boris.'), gender: 'female' },
+          { ...entity('Boris', 'Anna met Boris.'), gender: 'unknown' },
+          { ...entity('Clara', 'Clara left.'), type: 'location', gender: 'female' },
+        ],
+      },
+      passages,
+    );
+    expect(entities.map(({ gender }) => gender)).toEqual(['female', undefined, undefined]);
   });
 
   it('places a verbatim quote that the reply says is in another passage', () => {
@@ -696,6 +786,15 @@ describe('XRay', () => {
     expect(merged.find(' mrs.  petrovna')?.name).toBe('Anna');
   });
 
+  it('learns a gender from a later batch, and keeps the first', () => {
+    const anna = (gender?: 'female' | 'male') => {
+      const data = batch('Anna', [], 'a');
+      return { ...data, entities: data.entities.map((each) => ({ ...each, gender })) };
+    };
+    const merged = mergeXRay([anna(), anna('female'), anna('male'), anna()]);
+    expect(merged.entities.map(({ gender }) => gender)).toEqual(['female']);
+  });
+
   it('joins two names once the book says they are one, and not for a shared alias', () => {
     const merged = mergeXRay([
       batch('Mr. Darcy', ['the gentleman'], 'a'),
@@ -813,6 +912,320 @@ describe('updateXRay', () => {
     };
   });
 
+  const passagesOf = ([, options]: unknown[]): string[] =>
+    JSON.parse((options as { prompt: string }).prompt).passages;
+
+  const openAlice = async () => {
+    const bytes = readFileSync(resolve(__dirname, '../../fixtures/data/sample-alice.epub'));
+    const file = new File([bytes], 'sample-alice.epub');
+    const { book } = await new DocumentLoader(file).open();
+    h.bookData = { bookDoc: book, book: book.metadata };
+    h.location = pageAt(8);
+    h.onDevice = true;
+    const primary = useCustomTranslatorStore.getState().translators[0]!;
+    useCustomTranslatorStore.setState({
+      translators: [
+        { ...primary, id: 'last' },
+        primary,
+        { ...primary, id: 'disabled', disabled: true },
+        { ...primary, id: 'next', type: 'apple-intelligence' },
+      ],
+    });
+    const { settings, setContextTranslatorId, setContextOptions } =
+      useCustomDictionaryStore.getState();
+    setContextTranslatorId(primary.id);
+    onTestFinished(async () => {
+      useCustomDictionaryStore.setState({ settings });
+      await book.destroy?.();
+    });
+    return { book, primary, setContextOptions };
+  };
+
+  it('shows shelf entries only outside Spoiler-Free and keeps them out of the receiving book', async () => {
+    await openAlice();
+    onTestFinished(__resetXRaySeriesForTests);
+    h.location = pageAt(4);
+    h.generateChatText.mockResolvedValue(reply(entity('Alice', 'Alice was beginning')));
+    await updateXRay(BOOK);
+    const { settings } = useSettingsStore.getState();
+    const { visibleLibrary } = useLibraryStore.getState();
+    onTestFinished(() => {
+      useSettingsStore.setState({ settings });
+      useLibraryStore.setState({ visibleLibrary });
+    });
+    const base = defaultBookshelves({});
+    const shelf = { ...createBookshelf('Carroll'), shareXRay: true };
+    shelf.filters.children.push({
+      type: 'rule',
+      field: 'created',
+      kind: 'date',
+      operator: 'withinLast',
+      value: 1,
+      unit: 'days',
+    });
+    const clock = new HlcGenerator('test');
+    const { state } = applyBookshelfDraft({ rows: {} }, base, [...base, shelf], {
+      userId: '',
+      deviceId: 'test',
+      next: () => clock.next(),
+    });
+    useSettingsStore.setState({ settings: { ...settings, bookshelves: state } });
+    const midnight = Date.UTC(2026, 11, 28);
+    const now = vi.spyOn(Date, 'now').mockReturnValue(midnight - 1);
+    onTestFinished(() => now.mockRestore());
+    const alice = {
+      hash: 'hash',
+      format: 'EPUB' as const,
+      title: 'Alice in Wonderland',
+      author: 'Lewis Carroll',
+      createdAt: Date.UTC(2026, 11, 26),
+      updatedAt: 1,
+    };
+    const other = {
+      ...alice,
+      hash: 'other',
+      title: 'Through the Looking-Glass',
+      createdAt: midnight - 1,
+    };
+    useLibraryStore.setState({ visibleLibrary: [alice, other] });
+    const shared = () => getDisplayXRay('other-1');
+    expect(await shared()).toBeNull();
+    h.spoilerFree = false;
+    expect((await shared())?.find('Alice')?.quotes).toEqual([]);
+    const unchanged = shared();
+    useLibraryStore.setState({ visibleLibrary: [other, { ...alice, updatedAt: 2 }] });
+    expect((await unchanged)?.find('Alice')?.quotes).toEqual([]);
+    const removed = shared();
+    useLibraryStore.setState({ visibleLibrary: [other] });
+    expect(await removed).toBeNull();
+    useLibraryStore.setState({ visibleLibrary: [alice, other] });
+    const pending = shared();
+    expect(await getDisplayXRay('other-1', [])).toBeNull();
+    expect(await pending).toBeNull();
+    const overnight = shared();
+    now.mockReturnValue(midnight);
+    expect(await overnight).toBeNull();
+    now.mockReturnValue(midnight - 1);
+    expect(await getBookXRay('other-1')).toBeNull();
+    h.spoilerFree = true;
+    expect(await shared()).toBeNull();
+  });
+
+  it.each(['opt out', 'disable', 'delete'])('stops a split retry after %s', async (change) => {
+    const { primary, setContextOptions } = await openAlice();
+    setContextOptions({ xrayFallback: true });
+    const store = useCustomTranslatorStore.getState();
+    h.generateChatText.mockImplementation(async (t) => {
+      if (t.id === primary.id) throw new Error('offline');
+      if (change === 'opt out') setContextOptions({ xrayFallback: false });
+      if (change === 'disable') store.updateTranslator(t.id, { disabled: true });
+      if (change === 'delete') store.removeTranslator(t.id);
+      return reply();
+    });
+    await updateXRay(BOOK);
+    const retries = h.generateChatText.mock.calls.filter(([t]) => t.id !== primary.id);
+    expect(retries.map(([t]) => t.id)).toEqual(['next']);
+    expect(retries[0]![1].abortSignal.aborted).toBe(true);
+    expect(useXRayStore.getState().updates['hash']).toEqual({ running: false });
+    expect(await getBookXRay(BOOK)).toBeNull();
+  });
+
+  it('uses the renamed translator before and during a split retry', async () => {
+    const { setContextOptions } = await openAlice();
+    h.location = pageAt(4);
+    setContextOptions({ xrayFallback: true });
+    const { updateTranslator } = useCustomTranslatorStore.getState();
+    h.generateChatText
+      .mockImplementationOnce(async () => {
+        updateTranslator('next', { name: 'Renamed' });
+        throw new Error('offline');
+      })
+      .mockImplementationOnce(async () => {
+        updateTranslator('next', { name: 'Renamed again' });
+        return reply();
+      })
+      .mockResolvedValue(reply());
+    await updateXRay(BOOK);
+    const [, first, second] = h.generateChatText.mock.calls;
+    expect(first![0]).toMatchObject({ id: 'next', name: 'Renamed' });
+    expect(second![0]).toMatchObject({ id: 'next', name: 'Renamed again' });
+  });
+
+  it.each([
+    'error',
+    'invalid reply',
+  ])('retries only the failed part after an %s', async (failure) => {
+    const { book, setContextOptions } = await openAlice();
+    h.location = pageAt(4);
+    setContextOptions({ xrayFallback: true });
+    useCustomTranslatorStore.getState().updateTranslator('next', { model: failure });
+    h.generateChatText
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce(reply(entity('Alice', 'Alice was beginning')))
+      .mockImplementationOnce(async () => {
+        if (failure === 'error') throw new Error('offline');
+        return '{';
+      })
+      .mockResolvedValue(reply(entity('hall', 'There were doors all round the hall')));
+    await updateXRay(BOOK);
+    const [, first, failed, ...rest] = h.generateChatText.mock.calls.map(passagesOf);
+    expect(h.generateChatText.mock.calls[3]![0].id).toBe('last');
+    expect(rest[0]).toEqual(failed);
+    expect([first!, ...rest].flat()).toEqual(
+      (await collect(book, -1, h.location)).map((p) => p.text),
+    );
+    __resetXRayStoreForTests();
+    expect((await getBookXRay(BOOK))?.entities.map(({ name }) => name)).toEqual(['Alice', 'hall']);
+  });
+
+  it('shares the new model limit across overlapping retries and the next update', async () => {
+    const { setContextOptions } = await openAlice();
+    h.location = pageAt(9);
+    setContextOptions({ xrayFallback: true });
+    const { updateTranslator } = useCustomTranslatorStore.getState();
+    updateTranslator('next', { type: 'openai-compatible', model: 'original' });
+    const pending = Promise.withResolvers<string>();
+    h.generateChatText
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce(reply())
+      .mockReturnValueOnce(pending.promise)
+      .mockReturnValueOnce(pending.promise)
+      .mockResolvedValue(reply());
+    const update = updateXRay(BOOK);
+    // The fallback finished one batch and has four in flight. Two split across
+    // the edit and only the second gets cut off again on the new model.
+    await vi.waitFor(() => expect(h.generateChatText).toHaveBeenCalledTimes(6));
+    updateTranslator('next', { model: 'replacement' });
+    h.generateChatText.mockResolvedValueOnce(reply()).mockResolvedValueOnce('{');
+    pending.resolve('{');
+    await update;
+    expect(useXRayStore.getState().updates['hash']?.error).toBeUndefined();
+
+    useCustomDictionaryStore.getState().setContextTranslatorId('next');
+    h.location = pageAt(10);
+    await updateXRay(BOOK);
+    const [, cut, ...later] = h.generateChatText.mock.calls
+      .filter(([t]) => t.model === 'replacement')
+      .map((call) => estimateTokens(passagesOf(call).join('')));
+    expect(cut).toBeGreaterThan(1500);
+    expect(later.length).toBeGreaterThan(0);
+    expect(Math.max(...later)).toBeLessThanOrEqual(cut! / 2);
+    expect(useXRayStore.getState().updates['hash']?.error).toBeUndefined();
+  });
+
+  it('retries only failed passages with the next enabled AI translator when allowed', async () => {
+    const { book, primary, setContextOptions } = await openAlice();
+    h.generateChatText.mockRejectedValue(new Error('offline'));
+    await updateXRay(BOOK);
+    expect(useXRayStore.getState().updates['hash']?.error).toBe('offline');
+    expect(h.generateChatText.mock.calls.every(([t]) => t.id === primary.id)).toBe(true);
+
+    setContextOptions({ xrayFallback: true });
+    h.generateChatText.mockClear();
+    h.generateChatText.mockResolvedValueOnce(reply()).mockImplementation(async (t) => {
+      if (t.id === primary.id) throw new Error('offline');
+      return reply();
+    });
+    await updateXRay(BOOK);
+    const [first, ...rest] = h.generateChatText.mock.calls;
+    expect(first![0].id).toBe(primary.id);
+    const sent = JSON.parse(first![1].prompt).passages as string[];
+    for (const [translator, { prompt }] of rest) {
+      if (translator.id === primary.id) continue;
+      expect(translator.id).toBe('next');
+      const passages = JSON.parse(prompt).passages as string[];
+      expect(estimateTokens(passages.join(''))).toBeLessThanOrEqual(1024);
+      sent.push(...passages);
+    }
+    const expected = (await collect(book, -1, h.location)).map((p) => p.text);
+    expect(sent).toEqual(expected);
+    expect(useXRayStore.getState().updates['hash']?.error).toBeUndefined();
+    expect(useCustomDictionaryStore.getState().settings.contextTranslatorId).toBe(primary.id);
+    h.generateChatText.mockClear();
+    await updateXRay(BOOK);
+    expect(h.generateChatText).not.toHaveBeenCalled();
+  });
+
+  describe('a jump to a quote', () => {
+    const names = async () => (await getBookXRay(BOOK))?.entities.map(({ name }) => name);
+    const readTo = async (section: number) => {
+      h.location = pageAt(section);
+      h.generateChatText.mockResolvedValueOnce(
+        reply(entity(`Name ${section}`, CHAPTERS[section - 1]!.trim())),
+      );
+      await updateXRay(BOOK);
+    };
+    beforeEach(() => h.goTo.mockReset());
+
+    it('is one the reader asked for: it closes the Notebook and offers Go Back', async () => {
+      const key = 'hash-asked';
+      h.location = pageAt(1);
+      const onNavigate = vi.fn();
+      eventDispatcher.on('navigate', onNavigate);
+      onTestFinished(() => eventDispatcher.off('navigate', onNavigate));
+
+      openQuote(key, 'cfi-quote');
+      expect(onNavigate.mock.calls.map(([event]) => event.detail)).toEqual([
+        { bookKey: key, cfi: 'cfi-quote' },
+      ]);
+      expect(h.goTo).toHaveBeenCalledWith('cfi-quote', { focus: true, step: 'xray' });
+
+      const [mention] = (await getBookMentions(key, ['Anna'], 2)).mentions;
+      await openMention(key, mention!);
+      expect(onNavigate).toHaveBeenCalledTimes(2);
+      expect(h.goTo).toHaveBeenLastCalledWith(expect.stringMatching(/^epubcfi/), {
+        focus: true,
+        step: 'xray',
+      });
+    });
+
+    it('keeps the X-Ray and the mentions the reader left, up to that page', async () => {
+      const key = 'hash-jump';
+      const xrayOf = async () => (await getBookXRay(key))?.entities.map(({ name }) => name);
+      const mentionsOf = async () => (await getBookMentions(key, ['Boris'], 2)).count;
+      await readTo(1);
+      await readTo(2);
+      const mentions = await mentionsOf();
+      expect(await xrayOf()).toEqual(['Name 1', 'Name 2']);
+
+      openQuote(key, pageAt(0));
+      h.location = pageAt(0);
+      expect(await xrayOf()).toEqual(['Name 1', 'Name 2']);
+      expect(await mentionsOf()).toBe(mentions);
+      // From there to another quote, and a page turn there.
+      openQuote(key, pageAt(1));
+      h.location = pageAt(1, 30);
+      expect(await xrayOf()).toEqual(['Name 1', 'Name 2']);
+      expect(await mentionsOf()).toBe(mentions);
+
+      // Another reader of the same book didn't jump: it stays spoiler-free.
+      h.location = pageAt(0);
+      expect(await names()).toBeUndefined();
+    });
+
+    it('shows nothing past the page it left', async () => {
+      const key = 'hash-ahead';
+      await readTo(1);
+      await readTo(2);
+      h.location = pageAt(1);
+      openQuote(key, pageAt(0));
+      h.location = pageAt(0);
+      expect((await getBookXRay(key))?.entities.map(({ name }) => name)).toEqual(['Name 1']);
+      // Back on that page by Go Back, a Go Forward finds it kept.
+      endQuoteVisit(key, pageAt(1));
+      expect((await getBookXRay(key))?.entities.map(({ name }) => name)).toEqual(['Name 1']);
+      // Read on past that page, the X-Ray goes with the reader again.
+      h.location = pageAt(2);
+      expect((await getBookXRay(key))?.entities.map(({ name }) => name)).toEqual([
+        'Name 1',
+        'Name 2',
+      ]);
+      endQuoteVisit(key, h.location);
+      h.location = pageAt(0);
+      expect(await getBookXRay(key)).toBeNull();
+    });
+  });
+
   it('stays spoiler-free when the reader goes back, and never asks twice', async () => {
     h.generateChatText.mockResolvedValueOnce(reply(entity('Anna', 'Anna met Boris in Kazan.')));
     h.location = pageAt(1);
@@ -905,8 +1318,6 @@ describe('updateXRay', () => {
   });
 
   describe('with a long book', () => {
-    const passagesOf = ([, options]: unknown[]): string[] =>
-      JSON.parse((options as { prompt: string }).prompt).passages;
     const answer = (index: number) => reply(entity(`Name ${index}`, 'Anna met Boris in Kazan.'));
     beforeEach(() => {
       h.bookData['bookDoc'] = createBook(2500).bookDoc;
@@ -1005,8 +1416,6 @@ describe('updateXRay', () => {
   // A Chinese character is about a token, four English ones are: batches of
   // the same characters asked about four times as much (#8360).
   describe('with a Chinese book', () => {
-    const passagesOf = ([, options]: unknown[]): string[] =>
-      JSON.parse((options as { prompt: string }).prompt).passages;
     const tokensOf = (call: unknown[]) => estimateTokens(passagesOf(call).join(''));
     beforeEach(() => {
       h.bookData = {

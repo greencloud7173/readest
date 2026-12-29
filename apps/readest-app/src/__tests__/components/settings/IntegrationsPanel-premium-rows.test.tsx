@@ -1,18 +1,25 @@
 // @vitest-environment happy-dom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 // FORK PATCH: the cloud-sync paywall is disabled, so every provider row opens
 // directly instead of redirecting to sign-in or the plans page.
 
 const push = vi.fn();
-const auth = vi.hoisted(() => ({ user: null as { id: string } | null }));
+const auth = vi.hoisted(() => ({
+  user: null as { id: string } | null,
+  token: null as string | null,
+}));
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push }) }));
-vi.mock('@/context/EnvContext', () => ({
-  useEnv: () => ({ envConfig: {}, appService: { isDesktopApp: true, isMacOSApp: true } }),
+// One object for every render, as in the app: the panel's loads run when it changes.
+vi.mock('@/context/EnvContext', () => {
+  const env = { envConfig: {}, appService: { isDesktopApp: true, isMacOSApp: true } };
+  return { useEnv: () => env };
+});
+vi.mock('@/context/AuthContext', () => ({
+  useAuth: () => ({ user: auth.user, token: auth.token }),
 }));
-vi.mock('@/context/AuthContext', () => ({ useAuth: () => ({ user: auth.user }) }));
 vi.mock('@/hooks/useTranslation', () => ({
   useTranslation: () => (s: string, o?: Record<string, unknown>) =>
     s.replace(/\{\{(\w+)\}\}/g, (_m, k) => String(o?.[k] ?? '')),
@@ -20,21 +27,24 @@ vi.mock('@/hooks/useTranslation', () => ({
 vi.mock('@/hooks/useQuotaStats', () => ({
   useQuotaStats: () => ({ userProfilePlan: 'free', customizationPurchased: false }),
 }));
-vi.mock('@/store/settingsStore', () => ({
-  useSettingsStore: () => ({
+vi.mock('@/store/settingsStore', () => {
+  const store = () => ({
     settings: {},
     requestedSubPage: null,
     setRequestedSubPage: vi.fn(),
-  }),
-}));
+  });
+  return { useSettingsStore: Object.assign(store, { getState: store }) };
+});
 vi.mock('@/services/sync/dataFlow/connectors', () => ({ getFlowConnectors: () => [] }));
 vi.mock('@/services/environment', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/services/environment')>()),
   isTauriAppPlatform: () => true,
   isWebAppPlatform: () => false,
 }));
+vi.mock('@tauri-apps/plugin-os', () => ({ type: () => 'macos' }));
 vi.mock('@/app/opds/components/CatalogManager', () => ({ CatalogManager: () => null }));
 
+import { useCustomTranslatorStore } from '@/store/customTranslatorStore';
 import IntegrationsPanel from '@/components/settings/IntegrationsPanel';
 
 const premiumRows = ['Google Drive', 'WebDAV', 'S3 Storage', 'OneDrive', 'iCloud'];
@@ -43,6 +53,7 @@ afterEach(() => {
   cleanup();
   push.mockClear();
   auth.user = null;
+  auth.token = null;
 });
 
 describe('IntegrationsPanel premium cloud-sync rows', () => {
@@ -57,5 +68,51 @@ describe('IntegrationsPanel premium cloud-sync rows', () => {
     render(<IntegrationsPanel />);
     fireEvent.click(screen.getByRole('button', { name: title }));
     expect(push).not.toHaveBeenCalled();
+  });
+});
+
+// Readest Cloud's AI and the reader's own services, which are premium as custom translators are.
+describe('IntegrationsPanel AI Services', () => {
+  const encode = (part: object) => Buffer.from(JSON.stringify(part)).toString('base64url');
+  const open = (plan?: string) => {
+    if (plan) {
+      auth.user = { id: 'u1' };
+      auth.token = `${encode({ alg: 'none' })}.${encode({ plan })}.sig`;
+    }
+    useCustomTranslatorStore.setState({ translators: [], loaded: true });
+    render(<IntegrationsPanel />);
+    fireEvent.click(screen.getByRole('button', { name: /^AI Services/ }));
+  };
+
+  const cloud = () => screen.getByRole('button', { name: /^Readest Cloud AI/ });
+  const add = () => screen.getByRole('button', { name: /^Add AI Service/ });
+
+  it('lists Readest Cloud AI for everyone, and asks a signed-out reader to sign in', () => {
+    open();
+    expect(push).not.toHaveBeenCalled();
+    expect(cloud().textContent).toContain('Sign in to use it.');
+    fireEvent.click(cloud());
+    fireEvent.click(add());
+    expect(push.mock.calls.map(([url]) => url)).toEqual([
+      expect.stringMatching(/^\/auth\?redirect=/),
+      expect.stringMatching(/^\/auth\?redirect=/),
+    ]);
+  });
+
+  it('has no Readest Cloud AI on a self-hosted server', () => {
+    vi.stubEnv('NEXT_PUBLIC_SELF_HOSTED', 'true');
+    onTestFinished(() => void vi.unstubAllEnvs());
+    open();
+    expect(screen.queryByRole('button', { name: /^Readest Cloud AI/ })).toBeNull();
+    expect(screen.queryByText(/Readest Cloud AI/)).toBeNull();
+    expect(add().textContent).not.toContain('Premium');
+  });
+
+  it('adds a service for a subscriber, asking nothing about DeepL', () => {
+    open('plus');
+    expect(push).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Add AI Service' }));
+    expect(screen.getByLabelText('Base URL')).toBeTruthy();
+    expect(screen.queryByRole('combobox', { name: 'Type' })).toBeNull();
   });
 });

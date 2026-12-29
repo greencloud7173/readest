@@ -14,7 +14,9 @@ import { fetch as tauriFetch } from '@tauri-apps/plugin-http';
 import { withOriginSuppressed } from '@/app/opds/utils/opdsReq';
 import { isTauriAppPlatform } from '@/services/environment';
 import { normalizeCustomHeaders } from '@/utils/customHeaders';
+import { runWithConcurrency } from '@/utils/concurrency';
 import { tlsFetch } from '@/utils/tls';
+import { isUnauthorizedDownload, tauriDownload, type ProgressHandler } from '@/utils/transfer';
 import type { BookOrbitSettings } from '@/types/settings';
 import { isSupportedManifest } from './manifest';
 import type { BookOrbitManifest } from './manifest';
@@ -82,6 +84,7 @@ export interface BookOrbitBookCard {
   tags?: string[];
   readingProgress?: number | null;
   readStatus?: BookOrbitUserBookStatus | null;
+  hasCover?: boolean;
 }
 
 export interface BookOrbitBooksPage {
@@ -92,6 +95,7 @@ export interface BookOrbitBooksPage {
 }
 
 const MAX_LIBRARY_PAGES = 500;
+const HASH_CONCURRENCY = 6;
 
 /**
  * The server this client talks to. Deliberately the settings row the KOReader
@@ -127,9 +131,10 @@ export class BookOrbitAuthError extends Error {
 type TokenPatch = { accessToken: string };
 
 interface RequestOptions {
-  method?: 'GET' | 'POST' | 'PUT' | 'DELETE';
+  method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   headers?: Record<string, string>;
   body?: string;
+  signal?: AbortSignal;
 }
 
 const boFetch = (
@@ -145,6 +150,7 @@ const boFetch = (
       method: init.method ?? 'GET',
       headers: withOriginSuppressed(init.headers ?? {}),
       body: init.body,
+      signal: init.signal,
     },
     allowSelfSignedCert,
   );
@@ -276,6 +282,12 @@ export class BookOrbitClient {
     this.#onTokensUpdated({ accessToken });
   }
 
+  /** Throws when the credentials are refused. False when the answer isn't BookOrbit's. */
+  async checkAuth(): Promise<boolean> {
+    const user = await this.#request<{ username?: string } | null>('/api/v1/auth/me');
+    return !!user?.username;
+  }
+
   async getManifest(bookId: number): Promise<BookOrbitManifest> {
     const manifest = await this.#request<unknown>(`/api/v1/audiobooks/${bookId}/manifest`);
     if (!isSupportedManifest(manifest)) {
@@ -347,11 +359,17 @@ export class BookOrbitClient {
       if (!res || !Array.isArray(res.items)) {
         throw new Error(`Unexpected response from BookOrbit /api/v1/libraries/${libraryId}/books`);
       }
-      total =
-        typeof res.total === 'number' && Number.isFinite(res.total) && res.total >= 0
-          ? res.total
-          : Infinity;
-      if (res.items.length === 0) break;
+      if (typeof res.total === 'number' && Number.isFinite(res.total) && res.total >= 0) {
+        total = res.total;
+      }
+      if (res.items.length === 0) {
+        if (Number.isFinite(total) && byId.size < total) {
+          throw new Error(
+            `BookOrbit library ${libraryId} returned empty page ${page} (${byId.size}/${total})`,
+          );
+        }
+        break;
+      }
 
       const prevCount = byId.size;
       for (const item of res.items) {
@@ -374,6 +392,33 @@ export class BookOrbitClient {
     return Array.from(byId.values());
   }
 
+  setReadStatus(bookId: number, status: BookOrbitReadStatus): Promise<BookOrbitUserBookStatus> {
+    return this.#request<BookOrbitUserBookStatus>(`/api/v1/books/${bookId}/status`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status }),
+    });
+  }
+
+  /**
+   * File id -> the file's partial MD5, for the files of these books. The
+   * listing leaves the hash out and only BookOrbit 3 has it here, so prefer
+   * the KOReader catalog, which reads them all at once, when its login is set.
+   */
+  async getFileHashes(bookIds: number[]): Promise<Map<number, string>> {
+    const hashes = new Map<number, string>();
+    const outcomes = await runWithConcurrency(bookIds, HASH_CONCURRENCY, (id) =>
+      this.#request<{ files?: BookOrbitBookFileRef[] }>(`/api/v1/books/${id}`),
+    );
+    for (const outcome of outcomes) {
+      if ('error' in outcome) throw outcome.error;
+      for (const { id, fileHash } of outcome.result.files ?? []) {
+        if (fileHash) hashes.set(id, fileHash);
+      }
+    }
+    return hashes;
+  }
+
   fetchCover(bookId: number): Promise<Response> {
     return this.fetchAsset(`/api/v1/books/${bookId}/cover`, { Accept: 'image/*' });
   }
@@ -384,13 +429,45 @@ export class BookOrbitClient {
     });
   }
 
-  async fetchAsset(contentPath: string, headers?: Record<string, string>): Promise<Response> {
-    const init = headers ? { headers } : {};
+  async fetchAsset(
+    contentPath: string,
+    headers?: Record<string, string>,
+    signal?: AbortSignal,
+  ): Promise<Response> {
+    const init: RequestOptions = { headers, signal };
     let res = await this.#fetch(contentPath, init);
     if (res.status === 401) {
       await this.#login();
       res = await this.#fetch(contentPath, init);
     }
     return res;
+  }
+
+  /** An asset's bytes into a file, for a player that can't stream them (apps only). */
+  async downloadAsset(
+    contentPath: string,
+    path: string,
+    onProgress: ProgressHandler,
+    signal: AbortSignal,
+  ): Promise<Record<string, string>> {
+    const download = () =>
+      tauriDownload(
+        `${this.#base}${contentPath}`,
+        path,
+        onProgress,
+        { ...this.customHeaders, Authorization: `Bearer ${this.accessToken}` },
+        undefined,
+        // One request: a slow download outlasts the token, which lasts 15 minutes.
+        true,
+        this.allowSelfSignedCert,
+        signal,
+      );
+    try {
+      return await download();
+    } catch (error) {
+      if (!isUnauthorizedDownload(error)) throw error;
+      await this.refreshAccessToken();
+      return await download();
+    }
   }
 }

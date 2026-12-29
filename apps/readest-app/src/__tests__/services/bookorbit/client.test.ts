@@ -34,6 +34,12 @@ const json = (body: unknown, status = 200) =>
     headers: { get: () => null },
   }) as unknown as Response;
 
+const tauriDownload = vi.hoisted(() => vi.fn());
+vi.mock('@/utils/transfer', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/utils/transfer')>()),
+  tauriDownload,
+}));
+
 let fetchMock: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
@@ -50,6 +56,42 @@ const authHeader = (call: unknown[]): string | undefined =>
   (call[1] as { headers?: Record<string, string> })?.headers?.['Authorization'];
 
 describe('BookOrbitClient', () => {
+  it('sets the reading status of a book', async () => {
+    fetchMock.mockResolvedValueOnce(json({ status: 'unread' }));
+    const client = new BookOrbitClient(server, { onTokensUpdated: vi.fn() });
+
+    expect(await client.setReadStatus(9, 'unread')).toEqual({ status: 'unread' });
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect([init.method, url]).toEqual(['PATCH', 'http://localhost:13380/api/v1/books/9/status']);
+    expect(JSON.parse(init.body as string)).toEqual({ status: 'unread' });
+  });
+
+  it('reads the file hashes of the books it is asked for', async () => {
+    fetchMock.mockImplementation(async (url: string) => {
+      const id = Number(url.split('/').pop());
+      return json({ id, files: [{ id: id * 10, fileHash: `hash-${id}` }, { id: id * 10 + 1 }] });
+    });
+    const client = new BookOrbitClient(server, { onTokensUpdated: vi.fn() });
+
+    expect(await client.getFileHashes([4, 5])).toEqual(
+      new Map([
+        [40, 'hash-4'],
+        [50, 'hash-5'],
+      ]),
+    );
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      'http://localhost:13380/api/v1/books/4',
+      'http://localhost:13380/api/v1/books/5',
+    ]);
+  });
+
+  // An entry made without its hash would not match the reader's own copy of the file.
+  it('fails when a book cannot be read', async () => {
+    fetchMock.mockResolvedValue(json({}, 500));
+    const client = new BookOrbitClient(server, { onTokensUpdated: vi.fn() });
+    await expect(client.getFileHashes([4])).rejects.toThrow('500');
+  });
+
   it('fetches a manifest with the stored token', async () => {
     fetchMock.mockResolvedValueOnce(json(manifest));
     const client = new BookOrbitClient(server, { onTokensUpdated: vi.fn() });
@@ -240,6 +282,140 @@ describe('BookOrbitClient library endpoints', () => {
     expect(books.map((b) => b.id)).toEqual(Array.from({ length: 120 }, (_, i) => i + 1));
     expect(JSON.parse(String(fetchMock.mock.calls[2]![1].body))).toEqual({
       pagination: { page: 1, size: 100 },
+    });
+  });
+
+  it('rejects an empty page before reaching the server-reported total', async () => {
+    const client = new BookOrbitClient(
+      { ...server, apiKey: 'bok_key', password: '' },
+      { onTokensUpdated: vi.fn() },
+    );
+
+    fetchMock
+      .mockResolvedValueOnce(
+        json({
+          items: Array.from({ length: 100 }, (_, i) => ({ id: i + 1, title: `B${i + 1}` })),
+          total: 120,
+          page: 0,
+          size: 100,
+        }),
+      )
+      .mockResolvedValueOnce(json({ items: [], total: 120, page: 1, size: 100 }));
+
+    await expect(client.getLibraryBooks(1)).rejects.toThrow(/empty page 1 \(100\/120\)/);
+
+    fetchMock.mockResolvedValueOnce(json({ items: [], total: 50, page: 0, size: 100 }));
+    await expect(client.getLibraryBooks(1)).rejects.toThrow(/empty page 0 \(0\/50\)/);
+  });
+
+  it('rejects an empty page even when the follow-up page omits total', async () => {
+    const client = new BookOrbitClient(
+      { ...server, apiKey: 'bok_key', password: '' },
+      { onTokensUpdated: vi.fn() },
+    );
+
+    fetchMock
+      .mockResolvedValueOnce(
+        json({
+          items: Array.from({ length: 100 }, (_, i) => ({ id: i + 1, title: `B${i + 1}` })),
+          total: 120,
+          page: 0,
+          size: 100,
+        }),
+      )
+      .mockResolvedValueOnce(json({ items: [], page: 1, size: 100 }));
+
+    await expect(client.getLibraryBooks(1)).rejects.toThrow(/empty page 1 \(100\/120\)/);
+  });
+
+  it('allows an empty page when the library is empty or the server omits total', async () => {
+    const client = new BookOrbitClient(
+      { ...server, apiKey: 'bok_key', password: '' },
+      { onTokensUpdated: vi.fn() },
+    );
+
+    fetchMock.mockResolvedValueOnce(json({ items: [], total: 0, page: 0, size: 100 }));
+    expect(await client.getLibraryBooks(1)).toEqual([]);
+
+    fetchMock
+      .mockResolvedValueOnce(
+        json({
+          items: Array.from({ length: 2 }, (_, i) => ({ id: i + 1, title: `B${i + 1}` })),
+          page: 0,
+          size: 2,
+        }),
+      )
+      .mockResolvedValueOnce(json({ items: [], page: 1, size: 2 }));
+    expect((await client.getLibraryBooks(1, 2)).map((b) => b.id)).toEqual([1, 2]);
+  });
+
+  // #9484
+  it('lets the player cancel a track it fetches', async () => {
+    fetchMock.mockResolvedValueOnce(new Response('audio'));
+    const client = new BookOrbitClient(server, { onTokensUpdated: vi.fn() });
+    const { signal } = new AbortController();
+
+    await client.fetchAsset('/api/v1/audiobooks/8/assets/a1/content', undefined, signal);
+
+    expect(fetchMock.mock.lastCall![1].signal).toBe(signal);
+  });
+
+  describe('downloadAsset', () => {
+    const PATH = '/api/v1/audiobooks/9/assets/a1/content';
+    const refused = 'request failed with status code 401: Unauthorized';
+    const progress = vi.fn();
+    const sentHeaders = () => tauriDownload.mock.calls.map((call) => call[3]);
+    const { signal } = new AbortController();
+
+    beforeEach(() => {
+      tauriDownload.mockReset();
+      tauriDownload.mockResolvedValue({ 'content-type': 'audio/mp4' });
+    });
+
+    it("downloads with the server's sign-in, headers and certificate setting", async () => {
+      const client = new BookOrbitClient(
+        { ...server, customHeaders: { 'X-Proxy-Auth': 's3cret' } },
+        { onTokensUpdated: vi.fn() },
+      );
+
+      expect(await client.downloadAsset(PATH, '/cache/a.m4b', progress, signal)).toEqual({
+        'content-type': 'audio/mp4',
+      });
+      expect(tauriDownload).toHaveBeenCalledExactlyOnceWith(
+        `http://localhost:13380${PATH}`,
+        '/cache/a.m4b',
+        progress,
+        { 'X-Proxy-Auth': 's3cret', Authorization: 'Bearer stale-token' },
+        undefined,
+        true,
+        true,
+        signal,
+      );
+    });
+
+    // The token lasts 15 minutes, less than most tracks.
+    it('signs in again when the token has expired', async () => {
+      tauriDownload.mockRejectedValueOnce(refused);
+      fetchMock.mockResolvedValueOnce(json({ accessToken: 'fresh' }));
+      const client = new BookOrbitClient(server, { onTokensUpdated: vi.fn() });
+
+      await client.downloadAsset(PATH, '/cache/a.m4b', progress, signal);
+
+      expect(sentHeaders()).toMatchObject([
+        { Authorization: 'Bearer stale-token' },
+        { Authorization: 'Bearer fresh' },
+      ]);
+    });
+
+    it('passes on any other failure', async () => {
+      tauriDownload.mockRejectedValueOnce('request failed with status code 404: Not Found');
+      const client = new BookOrbitClient(server, { onTokensUpdated: vi.fn() });
+
+      await expect(client.downloadAsset(PATH, '/cache/a.m4b', progress, signal)).rejects.toMatch(
+        /404/,
+      );
+      expect(tauriDownload).toHaveBeenCalledTimes(1);
+      expect(fetchMock).not.toHaveBeenCalled();
     });
   });
 });

@@ -20,7 +20,11 @@ import { DEFAULT_STATS_TRACKING_CONFIG, type ReadingSpeedSample } from '@/types/
 import { SyncClient } from '@/libs/sync';
 import { BookOrbitClient } from '@/services/bookorbit/BookOrbitClient';
 import { pushStatsToBookOrbit } from '@/services/bookorbit/statsPush';
-import { GrimmoryClient, grimmoryAccountKey } from '@/services/grimmory/GrimmoryClient';
+import {
+  GrimmoryClient,
+  grimmoryAccountKey,
+  grimmoryConnection,
+} from '@/services/grimmory/GrimmoryClient';
 import { GrimmorySyncStore } from '@/services/grimmory/GrimmorySyncStore';
 import { pushStatsToGrimmory } from '@/services/grimmory/statsPush';
 import { pushStats, pullStats } from '@/services/statistics/statsSync';
@@ -60,6 +64,14 @@ export default function ReadingStatsTracker({ bookKey }: { bookKey: string }) {
   const { user } = useAuth();
   const coreRef = useRef(new TrackerCore(DEFAULT_STATS_TRACKING_CONFIG));
   const [speedTracker] = useState(() => new ReadingSpeedTracker());
+  // A page left for another window isn't timed (#9681). Focus moving between the
+  // app and the page's iframe blurs a window too, and so does refocusing one on
+  // Linux (#7085), so check shortly after whether the focus is really gone.
+  const [onWindowBlur] = useState(() => () => {
+    setTimeout(() => {
+      if (!document.hasFocus()) speedTracker.reset();
+    }, 100);
+  });
   // Speed samples wait here for the next page event saved, which syncs them.
   const speedRef = useRef<ReadingSpeedSample[]>([]);
   const dbRef = useRef<StatisticsDb | null>(null);
@@ -122,21 +134,13 @@ export default function ReadingStatsTracker({ bookKey }: { bookKey: string }) {
   const grimmoryStatsPush = (db: StatisticsDb, closing: boolean) => {
     const { settings } = useSettingsStore.getState();
     const grimmory = settings.grimmory;
-    if (
-      !appService ||
-      !grimmory.enabled ||
-      !grimmory.syncStats ||
-      !grimmory.serverUrl ||
-      !grimmory.username ||
-      !grimmory.password
-    ) {
-      return undefined;
-    }
+    const connection = grimmoryConnection(grimmory);
+    if (!appService || !grimmory.enabled || !grimmory.syncStats || !connection) return undefined;
     return pushStatsToGrimmory({
       db,
-      client: new GrimmoryClient(grimmory),
+      client: new GrimmoryClient(connection),
       store: new GrimmorySyncStore(appService),
-      account: grimmoryAccountKey(grimmory),
+      account: grimmoryAccountKey(connection),
       now: nowSec(),
       readingHash: closing ? undefined : bookMd5,
     });
@@ -217,6 +221,9 @@ export default function ReadingStatsTracker({ bookKey }: { bookKey: string }) {
     const scrolled = !!useReaderStore.getState().getViewSettings(bookKey)?.scrolled;
     const sample = speedTracker.onPosition(position, Date.now(), scrolled, bookLanguage);
     if (sample) speedRef.current.push(sample);
+    // With the focus in the page, leaving the app blurs only the page's window.
+    const pageWindow = position?.range?.startContainer.ownerDocument?.defaultView;
+    pageWindow?.addEventListener('blur', onWindowBlur);
   };
 
   // Page changes drive the tracker. Speed first: a page turn ends the sample
@@ -349,6 +356,11 @@ export default function ReadingStatsTracker({ bookKey }: { bookKey: string }) {
     return () => document.removeEventListener('visibilitychange', onVis);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bookMd5]);
+
+  useEffect(() => {
+    window.addEventListener('blur', onWindowBlur);
+    return () => window.removeEventListener('blur', onWindowBlur);
+  }, [onWindowBlur]);
 
   // Book close (unmount).
   useEffect(() => {

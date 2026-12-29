@@ -10,8 +10,16 @@ const h = vi.hoisted(() => ({
   isAndroidApp: false,
   hoveredBookKey: '',
   isSideBarVisible: false,
+  drawingEnabled: false,
   setHoveredBookKey: vi.fn(),
+  setSideBarVisible: vi.fn(),
+  setDrawingEnabled: vi.fn(),
   settingsDialog: null as (() => () => void) | null,
+  // A store read by a selector, whole, or through getState.
+  store: <T,>(state: () => T) =>
+    Object.assign((select?: (s: T) => unknown) => (select ? select(state()) : state()), {
+      getState: state,
+    }),
 }));
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ back: vi.fn() }) }));
@@ -34,30 +42,32 @@ vi.mock('@/app/reader/hooks/useScreenBrightness', () => ({ useScreenBrightness: 
 vi.mock('@/hooks/useTransferQueue', () => ({ useTransferManager: vi.fn() }));
 vi.mock('@/hooks/useReplicaPull', () => ({ useReplicaPull: vi.fn() }));
 vi.mock('@/store/settingsStore', () => ({
-  useSettingsStore: () => ({ settings: { alwaysShowStatusBar: false, globalReadSettings: {} } }),
+  useSettingsStore: h.store(() => ({
+    settings: { alwaysShowStatusBar: false, globalReadSettings: {} },
+  })),
 }));
-vi.mock('@/store/readerStore', () => {
-  const state = () => ({
+vi.mock('@/store/readerStore', () => ({
+  useReaderStore: h.store(() => ({
     hoveredBookKey: h.hoveredBookKey,
     setHoveredBookKey: h.setHoveredBookKey,
-  });
-  return { useReaderStore: Object.assign(state, { getState: state }) };
-});
+    viewStates: { 'book-1': { drawingEnabled: h.drawingEnabled }, 'book-2': {} },
+    setDrawingEnabled: h.setDrawingEnabled,
+  })),
+}));
 vi.mock('@/store/sidebarStore', () => ({
-  useSidebarStore: () => ({
+  useSidebarStore: h.store(() => ({
     isSideBarVisible: h.isSideBarVisible,
-    getIsSideBarVisible: () => h.isSideBarVisible,
-    setSideBarVisible: vi.fn(),
-  }),
+    setSideBarVisible: h.setSideBarVisible,
+  })),
 }));
 vi.mock('@/store/notebookStore', () => ({
-  useNotebookStore: () => ({ getIsNotebookVisible: () => false, setNotebookVisible: vi.fn() }),
+  useNotebookStore: h.store(() => ({ isNotebookVisible: false, setNotebookVisible: vi.fn() })),
 }));
 vi.mock('@/store/deviceStore', () => ({
-  useDeviceControlStore: () => ({
+  useDeviceControlStore: h.store(() => ({
     acquireBackKeyInterception: vi.fn(),
     releaseBackKeyInterception: vi.fn(),
-  }),
+  })),
 }));
 vi.mock('@/styles/fonts', () => ({ mountAdditionalFonts: vi.fn() }));
 vi.mock('@/utils/open', () => ({ interceptWindowOpen: vi.fn() }));
@@ -102,6 +112,7 @@ beforeEach(() => {
   h.isAndroidApp = false;
   h.hoveredBookKey = '';
   h.isSideBarVisible = false;
+  h.drawingEnabled = false;
   h.settingsDialog = null;
   eventDispatcher.on('close-reader', closeReader);
   eventDispatcher.on('go-to-library', goToLibrary);
@@ -121,6 +132,27 @@ describe('Reader Back', () => {
     expect(back()).toBe(true);
     expect(h.setHoveredBookKey).toHaveBeenCalledWith('');
     expect(goToLibrary).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])('ends drawing before it leaves the book (Android: %s)', (isAndroidApp) => {
+    h.isAndroidApp = isAndroidApp;
+    h.drawingEnabled = true;
+    render(<Reader />);
+
+    expect(back()).toBe(true);
+    expect(closeReader).not.toHaveBeenCalled();
+    expect(goToLibrary).not.toHaveBeenCalled();
+    expect(h.setDrawingEnabled.mock.calls).toEqual([['book-1', false]]);
+  });
+
+  it('closes a sidebar over the drawing first', () => {
+    h.drawingEnabled = true;
+    h.isSideBarVisible = true;
+    render(<Reader />);
+
+    expect(back()).toBe(true);
+    expect(h.setSideBarVisible).toHaveBeenCalledWith(false);
+    expect(h.setDrawingEnabled).not.toHaveBeenCalled();
   });
 
   it('goes to the library the way the toolbar does, outside Android', () => {

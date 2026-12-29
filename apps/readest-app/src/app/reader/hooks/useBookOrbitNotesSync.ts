@@ -66,6 +66,7 @@ export const useBookOrbitNotesSync = (bookKey: string) => {
       // section is then loaded from the book.
       const view = getView(bookKey);
 
+      const section = {};
       const enriched: BookNote[] = [];
       for (const note of notes) {
         if (note.cfi && !note.xpointer0) {
@@ -79,6 +80,7 @@ export const useBookOrbitNotesSync = (bookKey: string) => {
               content?.index || 0,
               bookData.bookDoc,
               bookData.book?.format,
+              section,
             );
             enriched.push({
               ...note,
@@ -218,7 +220,7 @@ export const useBookOrbitNotesSync = (bookKey: string) => {
     passRunning.current = true;
     const notes = { connector: 'bookorbit', kind: 'notes', bookTitle: book.title } as const;
     const counts = { pushed: 0, pulled: 0 };
-    // Finishing at 100% updates the library row, not bookData's copy of the book.
+    // Finishing the book updates the library row, not bookData's copy of it.
     const status = useLibraryStore.getState().getBookByHash(book.hash) ?? book;
     try {
       await runBookOrbitNotesPass(
