@@ -24,6 +24,7 @@ import type { ResolvedNightlyUpdate } from '@/helpers/updater';
 import {
   READEST_UPDATER_FILE,
   READEST_CHANGELOG_FILE,
+  READEST_RELEASES_URL,
   READEST_UPDATER_PUBKEY,
 } from '@/services/constants';
 import Dialog from '@/components/Dialog';
@@ -636,7 +637,7 @@ export const UpdaterContent = ({
 
                     {appService?.isAndroidApp && (
                       <Link
-                        href='https://play.google.com/store/apps/details?id=com.bilingify.readest'
+                        href={READEST_RELEASES_URL}
                         target='_blank'
                         rel='noopener noreferrer'
                         className='btn btn-primary btn-sm'

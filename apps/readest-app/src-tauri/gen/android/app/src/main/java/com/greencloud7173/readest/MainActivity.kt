@@ -1,4 +1,4 @@
-package com.bilingify.readest
+package com.greencloud7173.readest
 
 import android.os.Build
 import android.os.Bundle

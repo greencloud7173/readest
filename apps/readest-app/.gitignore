@@ -43,6 +43,8 @@ Entitlements*.plist
 tauri.*.conf.json
 # tracked exception: the direct-distribution iCloud overlay ships in the repo
 !tauri.macos-nonestore.conf.json
+# Android uses a fork-only application identifier instead of the shared desktop one
+!tauri.android.conf.json
 
 # vercel
 .vercel
