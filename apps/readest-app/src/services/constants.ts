@@ -269,7 +269,7 @@ export const DEFAULT_SYSTEM_SETTINGS: Partial<SystemSettings> = {
   openBookInNewWindow: true,
   alwaysShowStatusBar: false,
   autoCheckUpdates: true,
-  updateChannel: 'stable',
+  updateChannel: 'nightly',
   screenWakeLock: false,
   autohideCursor: true,
   screenBrightness: -1, // -1~100, -1 for system default
@@ -291,7 +291,7 @@ export const DEFAULT_SYSTEM_SETTINGS: Partial<SystemSettings> = {
   openLastBooks: false,
   lastOpenBooks: [],
   autoImportBooksOnOpen: false,
-  telemetryEnabled: true,
+  telemetryEnabled: false,
   discordRichPresenceEnabled: false,
   libraryViewMode: 'grid',
   opdsViewMode: 'grid',
@@ -1066,19 +1066,25 @@ export const SHARE_TOKEN_LENGTH = 22;
 export const SHARE_PRESIGN_TTL_SECONDS = 300;
 export const SHARE_CFI_MAX_LENGTH = 512;
 
-const LATEST_DOWNLOAD_BASE_URL = 'https://download.readest.com/releases';
+const FORK_GITHUB_URL = 'https://github.com/greencloud7173/readest';
+const FORK_RELEASES_LATEST_DOWNLOAD_URL = `${FORK_GITHUB_URL}/releases/latest/download`;
 
-export const READEST_UPDATER_FILE = `${LATEST_DOWNLOAD_BASE_URL}/latest.json`;
+export const READEST_RELEASES_URL = `${FORK_GITHUB_URL}/releases`;
 
-export const READEST_CHANGELOG_FILE = `${LATEST_DOWNLOAD_BASE_URL}/release-notes.json`;
+export const READEST_UPDATER_FILE = `${FORK_RELEASES_LATEST_DOWNLOAD_URL}/latest.json`;
 
-export const READEST_NIGHTLY_UPDATER_FILE = 'https://download.readest.com/nightly/latest.json';
+export const READEST_CHANGELOG_FILE =
+  'https://raw.githubusercontent.com/greencloud7173/readest/main/apps/readest-app/release-notes.json';
+
+// Fork nightly releases are published with `--latest`, so this single manifest
+// is the authoritative update channel for every installation.
+export const READEST_NIGHTLY_UPDATER_FILE = READEST_UPDATER_FILE;
 
 // Public (verification) key, identical to src-tauri/tauri.conf.json `updater.pubkey`.
 // Used to verify nightly artifacts in the custom install flows (portable /
 // AppImage / Android). Safe to embed — it is a public key.
 export const READEST_UPDATER_PUBKEY =
-  'dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEJFMEQ1QjE2OEU1NEIzNTEKUldSUnMxU09GbHNOdmpEaWFMT1crRFpEV2VORzQ2MklxaFc0M1R0ci9xY2c1bENXS0xhM1R1L2sK';
+  'dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDgwOTVEQ0FGODQ0OEE3RUEKUldUcXAwaUVyOXlWZ0w2OTZTRzc4ckhDVjc1NTJzd3g3aTJNdXE5RW0xWDhaRkVCN2F6ZG5BaDAK';
 
 export const READEST_PUBLIC_STORAGE_BASE_URL = 'https://storage.readest.com';
 // Custom domain serving the readest-public bucket; durable media assets

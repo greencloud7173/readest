@@ -1,4 +1,6 @@
 // @vitest-environment node
+import { readFileSync } from 'fs';
+import { resolve } from 'path';
 import { describe, it, expect, vi } from 'vitest';
 import { DEFAULT_ANNOTATION_TOOLBAR_ITEMS } from '@/utils/annotationToolbar';
 
@@ -69,7 +71,10 @@ import {
   READEST_WEB_BASE_URL,
   READEST_NODE_BASE_URL,
   READEST_UPDATER_FILE,
+  READEST_NIGHTLY_UPDATER_FILE,
   READEST_CHANGELOG_FILE,
+  READEST_RELEASES_URL,
+  READEST_UPDATER_PUBKEY,
   READEST_PUBLIC_STORAGE_BASE_URL,
   READEST_OPDS_USER_AGENT,
   SYNC_PROGRESS_INTERVAL_SEC,
@@ -235,11 +240,14 @@ describe('services/constants', () => {
       expect(typeof DEFAULT_SYSTEM_SETTINGS.openBookInNewWindow).toBe('boolean');
       expect(typeof DEFAULT_SYSTEM_SETTINGS.alwaysShowStatusBar).toBe('boolean');
       expect(typeof DEFAULT_SYSTEM_SETTINGS.autoCheckUpdates).toBe('boolean');
+      expect(DEFAULT_SYSTEM_SETTINGS.autoCheckUpdates).toBe(true);
+      expect(DEFAULT_SYSTEM_SETTINGS.updateChannel).toBe('nightly');
       expect(typeof DEFAULT_SYSTEM_SETTINGS.screenWakeLock).toBe('boolean');
       expect(typeof DEFAULT_SYSTEM_SETTINGS.autohideCursor).toBe('boolean');
       expect(typeof DEFAULT_SYSTEM_SETTINGS.openLastBooks).toBe('boolean');
       expect(typeof DEFAULT_SYSTEM_SETTINGS.autoImportBooksOnOpen).toBe('boolean');
       expect(typeof DEFAULT_SYSTEM_SETTINGS.telemetryEnabled).toBe('boolean');
+      expect(DEFAULT_SYSTEM_SETTINGS.telemetryEnabled).toBe(false);
       expect(typeof DEFAULT_SYSTEM_SETTINGS.discordRichPresenceEnabled).toBe('boolean');
     });
 
@@ -901,13 +909,24 @@ describe('services/constants', () => {
     });
 
     it('READEST_UPDATER_FILE is a URL ending with .json', () => {
-      expect(READEST_UPDATER_FILE).toMatch(/^https:\/\//);
-      expect(READEST_UPDATER_FILE).toMatch(/\.json$/);
+      expect(READEST_UPDATER_FILE).toBe(
+        'https://github.com/greencloud7173/readest/releases/latest/download/latest.json',
+      );
+      expect(READEST_NIGHTLY_UPDATER_FILE).toBe(READEST_UPDATER_FILE);
     });
 
     it('READEST_CHANGELOG_FILE is a URL ending with .json', () => {
-      expect(READEST_CHANGELOG_FILE).toMatch(/^https:\/\//);
-      expect(READEST_CHANGELOG_FILE).toMatch(/\.json$/);
+      expect(READEST_CHANGELOG_FILE).toBe(
+        'https://raw.githubusercontent.com/greencloud7173/readest/main/apps/readest-app/release-notes.json',
+      );
+      expect(READEST_RELEASES_URL).toBe('https://github.com/greencloud7173/readest/releases');
+    });
+
+    it('uses the same update signing key as the Tauri configuration', () => {
+      const config = JSON.parse(
+        readFileSync(resolve(process.cwd(), 'src-tauri/tauri.conf.json'), 'utf8'),
+      ) as { plugins: { updater: { pubkey: string } } };
+      expect(READEST_UPDATER_PUBKEY).toBe(config.plugins.updater.pubkey);
     });
 
     it('READEST_PUBLIC_STORAGE_BASE_URL is a valid URL', () => {

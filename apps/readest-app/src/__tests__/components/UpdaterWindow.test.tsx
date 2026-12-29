@@ -78,6 +78,7 @@ vi.mock('@/helpers/updater', async () => {
 vi.mock('@/services/constants', () => ({
   READEST_UPDATER_FILE: 'https://example.com/latest.json',
   READEST_CHANGELOG_FILE: 'https://example.com/release-notes.json',
+  READEST_RELEASES_URL: 'https://example.com/releases',
   READEST_UPDATER_PUBKEY: 'pk',
 }));
 

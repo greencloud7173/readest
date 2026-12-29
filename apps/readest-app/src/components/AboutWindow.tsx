@@ -3,7 +3,6 @@ import Image from 'next/image';
 import { invoke } from '@tauri-apps/api/core';
 import { useEnv } from '@/context/EnvContext';
 import { useTranslation } from '@/hooks/useTranslation';
-import { useSettingsStore } from '@/store/settingsStore';
 import { checkForAppUpdates, checkAppReleaseNotes } from '@/helpers/updater';
 import { CHECK_UPDATE_TIMEOUT_MS, UPDATE_ERROR_DISPLAY_MS } from '@/services/constants';
 import { isTauriAppPlatform } from '@/services/environment';
@@ -31,7 +30,6 @@ type UpdateStatus = 'checking' | 'updating' | 'updated' | 'error';
 export const AboutWindow = () => {
   const _ = useTranslation();
   const { appService } = useEnv();
-  const { settings } = useSettingsStore();
   const [updateStatus, setUpdateStatus] = useState<UpdateStatus | null>(null);
   const [browserInfo, setBrowserInfo] = useState('');
   const [isOpen, setIsOpen] = useState(false);
@@ -85,7 +83,7 @@ export const AboutWindow = () => {
     let deadline: ReturnType<typeof setTimeout> | undefined;
     try {
       const hasUpdate = await Promise.race([
-        checkForAppUpdates(_, false, settings.updateChannel),
+        checkForAppUpdates(_, false, 'nightly'),
         new Promise<never>((_resolve, reject) => {
           deadline = setTimeout(
             () => reject(new Error('Update check timed out')),

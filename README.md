@@ -7,6 +7,12 @@
 
 [Readest][link-website] is an open-source ebook reader designed for immersive and deep reading experiences. Built as a modern rewrite of [Foliate](https://github.com/johnfactotum/foliate), it leverages [Next.js 16](https://github.com/vercel/next.js) and [Tauri v2](https://github.com/tauri-apps/tauri) to deliver a smooth, cross-platform experience across macOS, Windows, Linux, Android, iOS, and the Web.
 
+> **Unofficial fork:** This repository is an independent downstream fork
+> maintained by `greencloud7173`, based on
+> [`readest/readest`](https://github.com/readest/readest). It is not affiliated
+> with, sponsored by, or endorsed by Readest, Bilingify LLC, or the upstream
+> maintainers.
+
 [![Website][badge-website]][link-website]
 [![Web App][badge-web-app]][link-web-readest]
 [![OS][badge-platforms]][link-website]
@@ -244,6 +250,38 @@ If Readest has been useful to you, consider supporting its development at [donat
     <img src="https://raw.githubusercontent.com/readest/readest/refs/heads/main/data/sponsors/testmu-ai-logo.png" style="vertical-align: middle;" width="250" />
   </a>
 </p>
+
+## Fork Notice and Modifications
+
+This repository is a modified downstream distribution of
+[Readest](https://github.com/readest/readest). The upstream project and its
+contributors retain all copyright and attribution rights in the upstream
+source code. This fork does not claim authorship or ownership of that upstream
+work.
+
+Copyright © 2026 `greencloud7173` is claimed only for the fork-specific
+modifications documented in this repository. Those modifications are
+distributed under the same GNU Affero General Public License as the upstream
+project. The corresponding source code is available in this repository under
+the terms of [LICENSE](LICENSE).
+
+Material changes in this fork include:
+
+- changing the Android application identifier to
+  `com.greencloud7173.readest`;
+- removing the upstream telemetry controls and disabling product telemetry;
+- removing the Nightly channel selector, using Nightly updates by default, and
+  directing update checks to `greencloud7173/readest`;
+- refreshing the Android system light/dark theme when the app returns to the
+  foreground; and
+- publishing fork-specific Nightly and release artifacts with an independent
+  update-signing key.
+
+The Readest name, logo, and related project marks belong to their respective
+owners. They are used here only to identify the upstream project and this
+modified source distribution. No statement in this repository should be read
+as an endorsement, certification, or warranty by the upstream project or its
+maintainers.
 
 ## License
 

@@ -694,11 +694,12 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: bash
         run: |
+          repo="${GITHUB_REPOSITORY:?missing repository}"
           # Use -f so curl fails on HTTP errors instead of writing the 404 body
           # ("Not Found") into latest.json and clobbering the release asset with
           # invalid JSON, which then breaks tauri-action's updater merge on every
           # subsequent build.
-          if ! curl -fsSL --retry 5 --retry-all-errors https://github.com/readest/readest/releases/latest/download/latest.json -o latest.json; then
+          if ! curl -fsSL --retry 5 --retry-all-errors "https://github.com/${repo}/releases/latest/download/latest.json" -o latest.json; then
             echo "::error::Failed to download existing latest.json; aborting to avoid clobbering the release asset."
             exit 1
           fi
@@ -721,7 +722,7 @@ jobs:
             exit 1
           fi
 
-          portable_url="https://github.com/readest/readest/releases/download/${{ needs.get-release.outputs.release_tag }}/$bin_file"
+          portable_url="https://github.com/${repo}/releases/download/${{ needs.get-release.outputs.release_tag }}/$bin_file"
           portable_sig=$(cat $bin_file.sig)
 
           jq --arg url "$portable_url" \
@@ -751,11 +752,12 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
+          repo="${GITHUB_REPOSITORY:?missing repository}"
           # Use -f so curl fails on HTTP errors instead of writing the 404 body
           # ("Not Found") into latest.json and clobbering the release asset with
           # invalid JSON, which then breaks tauri-action's updater merge on every
           # subsequent build.
-          if ! curl -fsSL --retry 5 --retry-all-errors https://github.com/readest/readest/releases/latest/download/latest.json -o latest.json; then
+          if ! curl -fsSL --retry 5 --retry-all-errors "https://github.com/${repo}/releases/latest/download/latest.json" -o latest.json; then
             echo "::error::Failed to download existing latest.json; aborting to avoid clobbering the release asset."
             exit 1
           fi
@@ -772,7 +774,7 @@ jobs:
             apk=Readest_${version}_${arch}.apk
             # A separate assignment so a missing .sig fails the step (set -e).
             sig=$(cat ${apk}.sig)
-            jq --arg url "https://github.com/readest/readest/releases/download/${tag}/${apk}" \
+            jq --arg url "https://github.com/${repo}/releases/download/${tag}/${apk}" \
                 --arg sig "$sig" \
                 --arg key "android-${arch}" \
                 '.platforms[$key] = {signature: $sig, url: $url}' latest.json > tmp.$$.json && mv tmp.$$.json latest.json

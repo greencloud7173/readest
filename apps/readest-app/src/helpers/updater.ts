@@ -111,18 +111,17 @@ export const resolveNightlyUpdate = async (
   platformKey: string,
   fetchFn: FetchFn,
 ): Promise<ResolvedNightlyUpdate | null> => {
-  const [nightly, stable] = await Promise.all([
-    fetchManifest(fetchFn, READEST_NIGHTLY_UPDATER_FILE),
-    fetchManifest(fetchFn, READEST_UPDATER_FILE),
-  ]);
+  const endpoints = Array.from(
+    new Set([READEST_NIGHTLY_UPDATER_FILE, READEST_UPDATER_FILE]),
+  );
+  const manifests = await Promise.all(endpoints.map((url) => fetchManifest(fetchFn, url)));
   // Neither manifest loaded: the check failed, it didn't find "no update".
-  if (!nightly && !stable) throw new Error('Failed to fetch update manifests');
-  const sources: Array<[UpdateManifest | null, string]> = [
-    [nightly, READEST_NIGHTLY_UPDATER_FILE],
-    [stable, READEST_UPDATER_FILE],
-  ];
+  if (manifests.every((manifest) => !manifest)) {
+    throw new Error('Failed to fetch update manifests');
+  }
   const candidates: ResolvedNightlyUpdate[] = [];
-  for (const [manifest, endpoint] of sources) {
+  for (const [index, manifest] of manifests.entries()) {
+    const endpoint = endpoints[index]!;
     if (!manifest?.version) continue;
     const entry = manifest.platforms?.[platformKey];
     if (!entry?.url || !entry?.signature) continue; // platform-eligibility filter
