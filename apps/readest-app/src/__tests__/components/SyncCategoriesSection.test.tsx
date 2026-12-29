@@ -249,7 +249,7 @@ describe('SyncCategoriesSection', () => {
     expect(row('Dictionaries').closest('li')!.textContent).not.toContain('Readest Cloud');
   });
 
-  test('shows Local only when no cloud sync provider is active and paused notice when third-party is paused', () => {
+  test('shows Local only with no provider and keeps third-party sync active on a Free plan', () => {
     useSettingsStore.setState({
       settings: { ...base, readestCloud: { enabled: false } },
     } as never);
@@ -271,24 +271,22 @@ describe('SyncCategoriesSection', () => {
     } as never);
     renderSection('free');
 
-    expect(
-      screen.getByText('Paused on Google Drive — upgrade or enable Readest Cloud to resume'),
-    ).toBeTruthy();
-    expect(row('Books').closest('li')!.textContent).toContain('Local only');
+    // FORK PATCH: the premium gate is disabled, so a Free plan is not paused.
+    expect(screen.getByText('Synced to Google Drive')).toBeTruthy();
+    expect(row('Books').closest('li')!.textContent).toContain('Google Drive');
+    expect(row('Books').closest('li')!.textContent).not.toContain('Local only');
   });
 
-  test('says the third-party provider is paused while Readest Cloud keeps syncing', () => {
+  test('syncs through Readest Cloud and third-party providers together on every plan', () => {
     useSettingsStore.setState({
       settings: { ...base, readestCloud: { enabled: true }, googleDrive: { enabled: true } },
     } as never);
     renderSection('free');
 
-    expect(
-      screen.getByText('Synced to Readest Cloud; paused on Google Drive — upgrade to resume'),
-    ).toBeTruthy();
-    // Only Readest Cloud is syncing, which the subtitle already says.
+    // FORK PATCH: the premium gate is disabled, so neither provider is paused.
+    expect(screen.getByText('Synced to Readest Cloud, Google Drive')).toBeTruthy();
     const booksLi = row('Books').closest('li')!.textContent;
-    expect(booksLi).not.toContain('Readest Cloud');
-    expect(booksLi).not.toContain('Google Drive');
+    expect(booksLi).toContain('Readest Cloud');
+    expect(booksLi).toContain('Google Drive');
   });
 });
