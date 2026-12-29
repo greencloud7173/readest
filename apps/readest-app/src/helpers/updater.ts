@@ -111,9 +111,7 @@ export const resolveNightlyUpdate = async (
   platformKey: string,
   fetchFn: FetchFn,
 ): Promise<ResolvedNightlyUpdate | null> => {
-  const endpoints = Array.from(
-    new Set([READEST_NIGHTLY_UPDATER_FILE, READEST_UPDATER_FILE]),
-  );
+  const endpoints = Array.from(new Set([READEST_NIGHTLY_UPDATER_FILE, READEST_UPDATER_FILE]));
   const manifests = await Promise.all(endpoints.map((url) => fetchManifest(fetchFn, url)));
   // Neither manifest loaded: the check failed, it didn't find "no update".
   if (manifests.every((manifest) => !manifest)) {
