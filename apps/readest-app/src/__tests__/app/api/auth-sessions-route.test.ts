@@ -79,12 +79,13 @@ describe('GET /api/auth/sessions', () => {
     expect((await GET(req('GET'))).status).toBe(403);
   });
 
-  it("blocks a Free plan's fourth device and lists the other three", async () => {
+  it("does not block a Free plan's fourth device", async () => {
     const res = await GET(req('GET'));
     expect(res.status).toBe(200);
     const body = await res.json();
-    expect(body.limit).toBe(3);
-    expect(body.blocked).toBe(true);
+    // FORK PATCH: the Full Customization unlock removes the device limit.
+    expect(body.limit).toBeNull();
+    expect(body.blocked).toBe(false);
     expect(h.rpcCalls).toEqual([['list_user_sessions', { p_user_id: 'u1' }]]);
     // This device is named from the request, since its session has no agent.
     expect(body.devices).toEqual([
