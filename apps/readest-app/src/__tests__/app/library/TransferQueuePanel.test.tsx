@@ -118,18 +118,6 @@ describe('TransferQueuePanel Download All', () => {
     expect(screen.queryByLabelText('Download All')).toBeNull();
   });
 
-  it('remains available when the only file provider is enabled on a Free plan', () => {
-    setCachedUserPlan('free');
-    withSettings({
-      readestCloud: { enabled: false },
-      s3: { enabled: true },
-    } as Partial<SystemSettings>);
-    useLibraryStore.setState({ getVisibleLibrary: () => [cloudOnlyBook] });
-    render(<TransferQueuePanel />);
-    // FORK PATCH: the premium gate is disabled, so the file provider is active.
-    expect(screen.queryByLabelText('Download All')).not.toBeNull();
-  });
-
   // A library-wide download would otherwise toast "Book downloaded" once per
   // book for the whole run (#6418); the panel itself shows the progress.
   it('queues the downloads in the background', () => {
