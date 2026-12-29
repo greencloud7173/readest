@@ -272,10 +272,18 @@ Material changes in this fork include:
 - removing the upstream telemetry controls and disabling product telemetry;
 - removing the Nightly channel selector, using Nightly updates by default, and
   directing update checks to `greencloud7173/readest`;
+- disabling automatic Vercel web deployment; the Vercel workflow is manual-only;
 - refreshing the Android system light/dark theme when the app returns to the
   foreground; and
 - publishing fork-specific Nightly and release artifacts with an independent
   update-signing key.
+
+This fork intentionally unlocks premium features for every account. Upstream
+tests that assert premium paywalls, paused third-party sync, or Free-plan
+device limits are intentionally omitted from this fork's test suite. Automatic
+Vercel deployment is disabled; the Vercel workflow is manual-only and is not
+part of push CI. The Android and desktop release workflows remain authoritative
+for distributable application builds.
 
 The Readest name, logo, and related project marks belong to their respective
 owners. They are used here only to identify the upstream project and this

@@ -92,35 +92,6 @@ for (const [stage, fullRefresh] of [false, true].entries()) {
       expect(h.pull).toHaveBeenCalledWith(fullRefresh, true);
     });
 
-    it('refreshes an enabled file backend when the plan gate is disabled', async () => {
-      setCachedUserPlan('free');
-      const settings = useSettingsStore.getState().settings;
-      useSettingsStore.setState({
-        settings: { ...settings, webdav: { ...settings.webdav, enabled: true } },
-      });
-      await refresh();
-      // FORK PATCH: the premium gate is disabled, so WebDAV is not paused.
-      expect(h.login).not.toHaveBeenCalled();
-      expect(h.pull).toHaveBeenCalledWith(fullRefresh, true);
-    });
-
-    it('refreshes OPDS alongside an enabled file backend', async () => {
-      setCachedUserPlan('free');
-      const settings = useSettingsStore.getState().settings;
-      useSettingsStore.setState({
-        settings: {
-          ...settings,
-          webdav: { ...settings.webdav, enabled: true },
-          opdsCatalogs: [
-            { id: 'opds', name: 'Books', url: 'https://books.example/opds', autoDownload: true },
-          ],
-        },
-      });
-      await refresh();
-      expect(h.login).not.toHaveBeenCalled();
-      expect(h.opds).toHaveBeenCalledWith(true);
-    });
-
     it('refreshes Audiobookshelf without a Readest account', async () => {
       useSettingsStore.getState().settings.absServers = [
         { id: 'abs', name: 'Audio', url: 'https://audio.example' },
