@@ -283,6 +283,10 @@ export const DEFAULT_SYSTEM_SETTINGS: Partial<SystemSettings> = {
   updateChannel: 'nightly',
   screenWakeLock: false,
   ttsScreenWakeLock: false,
+  openLinksInApp: false,
+  coverScreenEnabled: false,
+  coverScreenDim: 0,
+  coverScreenFit: 'fit',
   autohideCursor: true,
   screenBrightness: -1, // -1~100, -1 for system default
   autoScreenBrightness: true,
@@ -462,6 +466,7 @@ export const DEFAULT_BOOK_LAYOUT: BookLayout = {
   webtoonMode: false,
   trimComicMargins: false,
   splitWidePages: false,
+  panelView: false,
   lockHorizontalPan: false,
   noContinuousScroll: false,
   disableClick: false,
@@ -592,6 +597,7 @@ export const DEFAULT_VIEW_CONFIG: ViewConfig = {
   showPaginationButtons: false,
   stablePageNumbers: true,
   progressStyle: 'fraction',
+  chineseNumerals: true,
   referencePageCount: 0,
 
   headerFooterFontSize: 12,

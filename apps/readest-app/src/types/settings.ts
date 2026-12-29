@@ -668,6 +668,14 @@ export interface SystemSettings {
   screenWakeLock: boolean;
   /** Keep the screen awake only while Read Aloud plays. */
   ttsScreenWakeLock: boolean;
+  /** Mobile: open links in books, notes and dictionaries over the reader (#9518). */
+  openLinksInApp: boolean;
+  /** Show the open book's cover on a foldable's outer screen while unfolded (Android). */
+  coverScreenEnabled: boolean;
+  /** How much to dim that cover, in percent. */
+  coverScreenDim: number;
+  /** Show the whole cover, or crop it to fill the outer screen. */
+  coverScreenFit: LibraryCoverFitType;
   autohideCursor: boolean;
   screenBrightness: number;
   autoScreenBrightness: boolean;

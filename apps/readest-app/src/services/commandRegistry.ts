@@ -467,7 +467,17 @@ const ttsPanelItems = [
   {
     id: 'settings.tts.voices',
     labelKey: _('Voice Library'),
-    keywords: ['tts', 'voice', 'preview', 'default', 'language', 'gender', 'read aloud'],
+    keywords: [
+      'tts',
+      'voice',
+      'preview',
+      'default',
+      'language',
+      'gender',
+      'read aloud',
+      'offline',
+      'on-device',
+    ],
     section: 'TTS',
   },
   {
@@ -637,6 +647,18 @@ const controlPanelItems = [
     id: 'settings.control.ttsScreenWakeLock',
     labelKey: _('Keep Screen Awake During Read Aloud'),
     keywords: ['screen', 'wake', 'lock', 'awake', 'sleep', 'display', 'tts', 'read', 'aloud'],
+    section: 'Device',
+  },
+  {
+    id: 'settings.control.openLinksInApp',
+    labelKey: _('Open Links in App'),
+    keywords: ['link', 'url', 'web', 'browser', 'external', 'in-app', 'custom', 'tabs', 'safari'],
+    section: 'Device',
+  },
+  {
+    id: 'settings.control.coverScreen',
+    labelKey: _('Cover Screen'),
+    keywords: ['cover', 'outer', 'screen', 'fold', 'foldable', 'flip', 'fit', 'crop', 'dim'],
     section: 'Device',
   },
   {
@@ -880,11 +902,16 @@ export interface CommandRegistryOptions {
   toggleOpenLastBooks: () => void;
   showAbout: () => void;
   isDesktop: boolean;
+  isMobile: boolean;
+  isMobileApp: boolean;
+  isAndroidApp: boolean;
+  hasEinkRefresh: boolean;
   // TODO: add reader-specific actions when reader is open (tts, bookmark, etc.)
 }
 
 export const buildCommandRegistry = (options: CommandRegistryOptions): CommandItem[] => {
-  const { _, openSettingsPanel, isDesktop } = options;
+  const { _, openSettingsPanel, isDesktop, isMobile, isMobileApp, isAndroidApp, hasEinkRefresh } =
+    options;
   const items: CommandItem[] = [];
 
   // helper to create settings item
@@ -920,8 +947,16 @@ export const buildCommandRegistry = (options: CommandRegistryOptions): CommandIt
     items.push(createSettingsItem(def, 'Theme'));
   }
 
-  // add control panel items
+  // add control panel items, without the rows ControlPanel doesn't show on this device
+  const deviceRows: Record<string, boolean> = {
+    'settings.control.autoFullRefresh': hasEinkRefresh,
+    'settings.control.alwaysShowStatusBar': isMobileApp,
+    'settings.control.coverScreen': isAndroidApp,
+    'settings.control.openLinksInApp': isMobileApp,
+    'settings.control.autohideCursor': !isMobile,
+  };
   for (const def of controlPanelItems) {
+    if (deviceRows[def.id] === false) continue;
     items.push(createSettingsItem(def, 'Control', 'Behavior'));
   }
 

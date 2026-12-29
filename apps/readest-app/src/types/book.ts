@@ -113,6 +113,11 @@ export interface ImportBookOptions {
   retireAfterSave?: string[];
   /** Notes a new book starts with, such as those of the books it was merged from. */
   booknotes?: BookNote[];
+  /**
+   * The row in `books` this file is a newer version of, whatever its own title and
+   * identifiers say. The book keeps its details and its reading status.
+   */
+  replaces?: Book;
 }
 
 export interface Book {
@@ -308,6 +313,8 @@ export interface BookLayout {
   trimComicMargins: boolean;
   /* Comics only: show a wide page one half at a time (#9233). */
   splitWidePages: boolean;
+  /* Comics only: turn through the panels of each page (#9249). */
+  panelView: boolean;
   /* Fixed-layout only: freeze the horizontal pan offset of a zoomed page so it
      can't drift sideways out of alignment while scrolling (#5976). */
   lockHorizontalPan: boolean;
@@ -467,6 +474,8 @@ export interface ViewConfig {
   showPaginationButtons: boolean;
   stablePageNumbers: boolean;
   progressStyle: 'percentage' | 'fraction' | 'reference';
+  /** With the app in Chinese, a vertical book's footer writes its numbers as 一二三. */
+  chineseNumerals: boolean;
   referencePageCount: number;
 
   // Styling for the header (section title) and footer (progress readout,
