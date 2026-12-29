@@ -356,6 +356,45 @@ describe('proofreadTransformer', () => {
       // Both "The" and "the" should be replaced
       expect(result).toContain('THE cat and THE dog');
     });
+
+    // Such a pattern froze every book (#9542).
+    test.each([
+      ['x*', '<p>one xx two</p>', '<p>one - two</p>'],
+      // Flagged as Unicode, where a match can't start inside a surrogate pair.
+      ['[é]*', '<p>\u{1F600} é b</p>', '<p>\u{1F600} - b</p>'],
+      ['(?=two)', '<p>one two</p>', '<p>one two</p>'],
+    ])('leaves alone what %s matches as empty', async (pattern, content, expected) => {
+      const rules: ProofreadRule[] = [
+        {
+          id: '1',
+          scope: 'book',
+          pattern,
+          replacement: '-',
+          enabled: true,
+          isRegex: true,
+          caseSensitive: true,
+          order: 1,
+          wholeWord: false,
+        },
+      ];
+      // A loop that doesn't move on never returns, so end it from inside.
+      const exec = RegExp.prototype.exec;
+      let calls = 0;
+      const spy = vi.spyOn(RegExp.prototype, 'exec').mockImplementation(function (
+        this: RegExp,
+        text: string,
+      ) {
+        if (this.source.includes(pattern) && ++calls > 100) throw new Error('matches for ever');
+        return exec.call(this, text);
+      });
+      try {
+        await expect(
+          proofreadTransformer.transform(createMockContext(rules, content)),
+        ).resolves.toContain(expected);
+      } finally {
+        spy.mockRestore();
+      }
+    });
   });
 
   describe('selection scope', () => {
@@ -889,6 +928,63 @@ describe('proofreadTransformer', () => {
 
       // Both should be applied
       expect(result).toContain('A B c');
+    });
+  });
+
+  // Rules run on each other's output, so together they can multiply the text (#9542).
+  describe('rules that grow the text', () => {
+    const createRule = (order: number, pattern: string, replacement: string): ProofreadRule => ({
+      id: `${order}`,
+      scope: 'book',
+      pattern,
+      replacement,
+      enabled: true,
+      isRegex: false,
+      caseSensitive: true,
+      order,
+      wholeWord: true,
+    });
+    const transformText = async (rules: ProofreadRule[], text: string) => {
+      const result = await proofreadTransformer.transform(
+        createMockContext(rules, `<p>${text}</p>`),
+      );
+      return new DOMParser().parseFromString(result, 'text/html').querySelector('p')!.textContent!;
+    };
+
+    test('skips the rule that grows the text too far, and still applies the next', async () => {
+      const tenfold = Array(10).fill('a').join(' ');
+      const rules = [1, 2, 3, 4, 5].map((order) => createRule(order, 'a', tenfold));
+      const text = await transformText([...rules, createRule(6, 'end', 'END')], 'a end');
+
+      // The first four make 10,000 of it. The fifth would make 100,000.
+      expect(text.match(/a/g)).toHaveLength(10_000);
+      expect(text.endsWith(' END')).toBe(true);
+    });
+
+    test('lets a long section grow in proportion', async () => {
+      const long = 'x'.repeat(200_000);
+      const replacement = 'y'.repeat(150_000);
+      const text = await transformText([createRule(1, 'a', replacement)], `${long} a`);
+
+      expect(text).toHaveLength(350_001);
+    });
+
+    test('measures a section after its selection rules', async () => {
+      const selection: ProofreadRule = {
+        ...createRule(1, 'test', 'x'.repeat(100_006)),
+        scope: 'selection',
+        cfi: 'epubcfi(/6/14!/4/2,/1:0,/1:4)',
+      };
+      const result = await proofreadTransformer.transform(
+        createMockContext(
+          [selection, createRule(2, 'end', 'THE END')],
+          '<p>test end</p>',
+          undefined,
+          'epubcfi(/6/14)',
+        ),
+      );
+
+      expect(result).toContain('xxx THE END</p>');
     });
   });
 

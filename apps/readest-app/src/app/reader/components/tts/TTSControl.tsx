@@ -1,15 +1,20 @@
 import clsx from 'clsx';
 import React, { useEffect, useState } from 'react';
+import { useEnv } from '@/context/EnvContext';
 import { useThemeStore } from '@/store/themeStore';
 import { useReaderStore } from '@/store/readerStore';
 import { useSettingsStore } from '@/store/settingsStore';
+import { useBookViewState } from '@/app/reader/hooks/useBookViewState';
 import { useTranslation } from '@/hooks/useTranslation';
+import { useScreenWakeLock } from '@/hooks/useScreenWakeLock';
 import { useTTSControl } from '@/app/reader/hooks/useTTSControl';
+import { useSpeakerSync } from '@/app/reader/hooks/useSpeakerSync';
 import { useTTSDownloads } from '@/app/reader/hooks/useTTSDownloads';
 import { Insets } from '@/types/misc';
 import { eventDispatcher } from '@/utils/event';
 import TTSMiniPlayer from './TTSMiniPlayer';
 import TTSPlayerSheet from './TTSPlayerSheet';
+import { useSpeakerSearch } from './useSpeakerSearch';
 import { useMiniPlayerAutoHide } from './useMiniPlayerAutoHide';
 
 interface TTSControlProps {
@@ -19,9 +24,13 @@ interface TTSControlProps {
 
 const TTSControl: React.FC<TTSControlProps> = ({ bookKey, gridInsets }) => {
   const _ = useTranslation();
+  const { appService } = useEnv();
   const { safeAreaInsets } = useThemeStore();
-  const { getViewSettings } = useReaderStore();
-  const { settings } = useSettingsStore();
+  const getViewSettings = useReaderStore((s) => s.getViewSettings);
+  const settings = useSettingsStore((s) => s.settings);
+  // The value, not the settings object: a save changes that object in place.
+  const keepScreenAwake = useSettingsStore((s) => s.settings.ttsScreenWakeLock);
+  useBookViewState(bookKey);
 
   const [showPlayerSheet, setShowPlayerSheet] = useState(false);
   const [miniPlayerHovered, setMiniPlayerHovered] = useState(false);
@@ -32,6 +41,7 @@ const TTSControl: React.FC<TTSControlProps> = ({ bookKey, gridInsets }) => {
     bookKey,
     onRequestHidePanel: () => setShowPlayerSheet(false),
   });
+  useScreenWakeLock(keepScreenAwake && tts.isPlaying, appService?.hasWindow, appService?.isIOSApp);
 
   const downloads = useTTSDownloads(
     bookKey,
@@ -40,6 +50,12 @@ const TTSControl: React.FC<TTSControlProps> = ({ bookKey, gridInsets }) => {
     tts.ttsClientsInited,
   );
   const activeSectionIndex = tts.ttsSectionIndex;
+  // Here, not in the player: it goes on when the player is closed.
+  const speakerSearch = useSpeakerSearch(bookKey, tts.isTTSActive, activeSectionIndex, tts);
+  const speakersVersion = useSpeakerSync(
+    bookKey,
+    !!speakerSearch && (speakerSearch.chapter.running || speakerSearch.book.running),
+  );
 
   const viewSettings = getViewSettings(bookKey);
   const isEink = viewSettings?.isEink ?? false;
@@ -145,6 +161,7 @@ const TTSControl: React.FC<TTSControlProps> = ({ bookKey, gridInsets }) => {
           visible={miniPlayerVisible}
           hasTimeline={hasTimeline}
           audioTransport={audioTransport}
+          stepsByPage={tts.stepsByPage}
           timeoutTimestamp={tts.timeoutTimestamp}
           chapterRemainingSec={tts.chapterRemainingSec}
           gridInsets={gridInsets}
@@ -169,6 +186,7 @@ const TTSControl: React.FC<TTSControlProps> = ({ bookKey, gridInsets }) => {
           isPlaying={tts.isPlaying}
           hasTimeline={hasTimeline}
           audioTransport={audioTransport}
+          stepsByPage={tts.stepsByPage}
           timeoutOption={tts.timeoutOption}
           timeoutTimestamp={tts.timeoutTimestamp}
           chapterRemainingSec={tts.chapterRemainingSec}
@@ -200,6 +218,8 @@ const TTSControl: React.FC<TTSControlProps> = ({ bookKey, gridInsets }) => {
           onPlayFromLyric={tts.handlePlayFromLyric}
           downloads={downloads}
           activeSectionIndex={activeSectionIndex}
+          speakerSearch={speakerSearch}
+          speakersVersion={speakersVersion}
         />
       )}
     </>

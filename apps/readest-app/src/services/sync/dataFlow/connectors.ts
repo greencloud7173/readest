@@ -3,10 +3,11 @@ import type { ABSServer } from '@/types/audiobookshelf';
 import type { OPDSCatalog } from '@/types/opds';
 import type { KOSyncStrategy, SystemSettings } from '@/types/settings';
 import type { UserPlan } from '@/types/quota';
+import { AniListClient } from '@/services/anilist';
 import { getAPIBaseUrl, isTauriAppPlatform } from '@/services/environment';
 import { createAbsClient } from '@/services/audiobookshelf/createClient';
 import { BookOrbitClient } from '@/services/bookorbit/BookOrbitClient';
-import { GrimmoryClient } from '@/services/grimmory/GrimmoryClient';
+import { GrimmoryClient, grimmoryConnection } from '@/services/grimmory/GrimmoryClient';
 import {
   createHardcoverTokenStore,
   HardcoverClient,
@@ -82,8 +83,18 @@ const passes = (ok: boolean) => ({ ok, message: ok ? undefined : _('Server unrea
 
 const readingConnectors = ({ settings, envConfig }: ConnectorContext): FlowConnector[] => {
   const connectors: FlowConnector[] = [];
-  const { kosync, bookorbit, grimmory, readwise, hardcover, pagebound, neodb, notion, obsidian } =
-    settings;
+  const {
+    kosync,
+    bookorbit,
+    grimmory,
+    readwise,
+    hardcover,
+    pagebound,
+    neodb,
+    anilist,
+    notion,
+    obsidian,
+  } = settings;
 
   if (kosync?.enabled && kosync.username) {
     connectors.push({
@@ -94,21 +105,25 @@ const readingConnectors = ({ settings, envConfig }: ConnectorContext): FlowConne
     });
   }
   if (bookorbit?.enabled) {
-    const progress = bookorbit.syncProgress ? byStrategy(bookorbit.strategy, ['progress']) : null;
-    const notes: FlowKind[] = bookorbit.syncNotes ? ['notes'] : [];
+    // An API key alone can't sync either.
+    const hasLogin = !!bookorbit.userkey;
+    const progress =
+      hasLogin && bookorbit.syncProgress ? byStrategy(bookorbit.strategy, ['progress']) : null;
+    const notes: FlowKind[] = hasLogin && bookorbit.syncNotes ? ['notes'] : [];
     connectors.push({
       id: 'bookorbit',
       title: _('BookOrbit'),
       sources: [...(progress?.sources ?? []), ...notes],
       sinks: [...(progress?.sinks ?? []), ...notes],
       check: async () => {
-        const { success, message } = await new BookOrbitClient(bookorbit).connect();
-        // A message on success means no plugin API: progress works without it, notes don't.
-        return { ok: success && !(message && bookorbit.syncNotes), message };
+        const { success, message, capabilities } = await new BookOrbitClient(bookorbit).connect();
+        // No capabilities means no plugin API: progress works without it, notes don't.
+        return { ok: success && !(capabilities?.length === 0 && bookorbit.syncNotes), message };
       },
     });
   }
-  if (grimmory?.enabled && grimmory.serverUrl && grimmory.username && grimmory.password) {
+  const grimmoryAccount = grimmory?.enabled && grimmoryConnection(grimmory);
+  if (grimmoryAccount) {
     const progress = grimmory.syncProgress ? byStrategy(grimmory.strategy, ['progress']) : null;
     const notes: FlowKind[] = grimmory.syncNotes ? ['notes'] : [];
     connectors.push({
@@ -116,7 +131,7 @@ const readingConnectors = ({ settings, envConfig }: ConnectorContext): FlowConne
       title: _('Grimmory'),
       sources: [...(progress?.sources ?? []), ...notes],
       sinks: [...(progress?.sinks ?? []), ...notes],
-      check: async () => fromResult(await new GrimmoryClient(grimmory).checkConnection()),
+      check: async () => fromResult(await new GrimmoryClient(grimmoryAccount).checkConnection()),
     });
   }
   if (readwise?.enabled && readwise.accessToken) {
@@ -170,6 +185,18 @@ const readingConnectors = ({ settings, envConfig }: ConnectorContext): FlowConne
       sinks: ['progress', 'notes'],
       check: async () => {
         await new NeoDBClient(neodb).getMe();
+        return { ok: true };
+      },
+    });
+  }
+  if (anilist?.enabled && anilist.accessToken) {
+    connectors.push({
+      id: 'anilist',
+      title: _('AniList'),
+      sources: [],
+      sinks: ['progress'],
+      check: async () => {
+        await new AniListClient(anilist.accessToken).getUsername();
         return { ok: true };
       },
     });

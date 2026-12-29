@@ -48,7 +48,7 @@ import {
   getURLFilename,
 } from '@/utils/path';
 import { appendToCacheFile, getFileWriterChannel } from '@/utils/pageFileWriter';
-import { NativeFile, RemoteFile } from '@/utils/file';
+import { type ClosableFile, NativeFile, RemoteFile } from '@/utils/file';
 import {
   copyURIToPath,
   getStorefrontRegionCode,
@@ -84,7 +84,13 @@ declare global {
   interface Window {
     __READEST_IS_EINK?: boolean;
     __READEST_IS_APPIMAGE?: boolean;
+    __READEST_SINGLE_WINDOW?: boolean;
+    __READEST_NO_BROWSER?: boolean;
+    __READEST_NO_KEYBOARD?: boolean;
+    __READEST_COVER_THUMBNAILS_ONLY?: boolean;
     __READEST_UPDATER_DISABLED?: boolean;
+    /** On an e-reader (Readest Lite): its package's key in the update manifests, as "kobo". */
+    __READEST_PACKAGE?: string;
   }
 }
 
@@ -96,6 +102,21 @@ const PICKED_FILES_DIR = 'picked-files';
 // app service while it starts each run `init` on an instance of their own, so
 // it runs once per launch, and picks are copied only after it.
 let stalePicksRemoval: Promise<void> | undefined;
+
+// The names `openFile` gives its copies of picked files in the cache. A `.part`
+// is a file `writeThroughChannel` may still be writing.
+const PICKED_COPY_NAME = /^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}(?!\.part$)(\..*)?$/;
+// Removes those an earlier launch left there, once per launch as above.
+let staleCopiesRemoval: Promise<void> | undefined;
+const removeStaleCopies = async (cacheDir: string) => {
+  const files = await invoke<{ path: string }[]>('read_dir', {
+    path: cacheDir,
+    recursive: false,
+    extensions: ['*'],
+  });
+  const copies = files.filter(({ path }) => PICKED_COPY_NAME.test(getFilename(path)));
+  await Promise.allSettled(copies.map(({ path }) => remove(path)));
+};
 
 const safeDecodePath = (input: string) => {
   try {
@@ -285,6 +306,10 @@ function copyNativeFile(src: string, from: number | null, dst: ResolvedPath) {
   });
 }
 
+// Rust holds each number of the JSON list below in about 24 bytes: sent whole, a
+// CJK font ran a 1 GB device out of memory (#9565).
+const ANDROID_PIECE_BYTES = 1024 * 1024;
+
 // Android's IPC carries the fs plugin's bytes as a JSON list of numbers, at about
 // 1 MB/s. The channel takes them as they are but writes only to the cache, so the
 // fs plugin still checks where the file goes.
@@ -373,6 +398,7 @@ export const nativeFileSystem: FileSystem = {
         // name (~230 bytes) plus the UUID passed the 255-byte filename limit
         // and the copy failed (#8349). The book keeps `fname`; the copy keeps
         // the extension, which audiobook previews take their MIME type from.
+        await staleCopiesRemoval;
         const prefix = await this.getPrefix('Cache');
         const ext = getFileExtension(fname);
         const dst = await join(prefix, `${crypto.randomUUID()}${ext ? `.${ext}` : ''}`);
@@ -381,7 +407,14 @@ export const nativeFileSystem: FileSystem = {
           console.error('Failed to open file:', res);
           throw new Error('Failed to open file');
         }
-        return await new NativeFile(dst, fname, baseDir ? baseDir : null).open();
+        const picked: ClosableFile = new NativeFile(dst, fname, baseDir || null);
+        picked.discardTemporaryCopy = () => remove(dst);
+        try {
+          return await picked.open();
+        } catch (error) {
+          await picked.discardTemporaryCopy?.().catch(console.warn);
+          throw error;
+        }
       }
     }
     const localPath = OS_TYPE === 'windows' ? fp.replace(/\\/g, '/') : fp;
@@ -446,7 +479,7 @@ export const nativeFileSystem: FileSystem = {
     path: string,
     base: BaseDir,
     content: string | ArrayBuffer | File,
-    options?: { atomic?: boolean },
+    options?: { atomic?: boolean; remakeDir?: boolean },
   ) {
     const dst = this.resolvePath(path, base);
     const fileOptions = dst.baseDir ? { baseDir: dst.baseDir } : undefined;
@@ -457,7 +490,18 @@ export const nativeFileSystem: FileSystem = {
           // The plugin truncates the file in place, which a power cut can leave
           // empty; the command writes a synced temp file and renames it over.
           const target = await join(await this.getPrefix(base), path);
-          return invoke('write_file_atomic', { path: target, contents: content });
+          const write = () =>
+            invoke<void>('write_file_atomic', { path: target, contents: content });
+          if (!options.remakeDir) return write();
+          try {
+            return await write();
+          } catch {
+            // Importing a newer version of a book in another window removes the
+            // folder, which this window still takes for there. Only the folder
+            // itself: those above it are missing when its drive is unplugged.
+            await this.createDir(getDirPath(path), base).catch(() => {});
+            return write();
+          }
         }
         return writeTextFile(dst.fp, content, fileOptions);
       }
@@ -476,8 +520,15 @@ export const nativeFileSystem: FileSystem = {
 
       const channel = getFileWriterChannel();
       if (channel) return writeThroughChannel(channel, content, dst);
-      if (!(content instanceof File))
-        return writeFile(dst.fp, new Uint8Array(content), fileOptions);
+      if (!(content instanceof File)) {
+        const bytes = new Uint8Array(content);
+        const size = OS_TYPE === 'android' ? ANDROID_PIECE_BYTES : bytes.length;
+        await writeFile(dst.fp, bytes.subarray(0, size), fileOptions);
+        for (let at = size; at < bytes.length; at += size) {
+          await writeFile(dst.fp, bytes.subarray(at, at + size), { ...fileOptions, append: true });
+        }
+        return;
+      }
 
       // The stream overload preserves the old tail and serializes each byte as JSON.
       let append = false;
@@ -524,7 +575,7 @@ export const nativeFileSystem: FileSystem = {
       }
     }
   },
-  async readDir(path: string, base: BaseDir, extensions?: string[]) {
+  async readDir(path: string, base: BaseDir, extensions?: string[], followLinks?: boolean) {
     const { fp, baseDir } = this.resolvePath(path, base);
 
     const getRelativePath = (filePath: string, basePath: string): string => {
@@ -538,29 +589,27 @@ export const nativeFileSystem: FileSystem = {
       return relativePath;
     };
 
-    // Use Rust WalkDir for massive performance gain on absolute paths.
+    // One Rust WalkDir call for the whole folder. The JS fallback below stats
+    // each file through the fs plugin, which runs on the main thread on iOS
+    // and re-resolves every permission rule each time (#9862).
     // `extensions` filters inside the walk, so non-matching files (e.g. the
     // covers and metadata sidecars of a Calibre-style folder) are neither
     // stat'ed nor serialized over IPC. The JS fallback below ignores the
     // filter — callers that pass it must still tolerate extra entries.
-    if (!baseDir || baseDir === 0) {
-      try {
-        const files = await invoke<{ path: string; size: number }[]>('read_dir', {
-          path: fp,
-          recursive: true,
-          extensions: extensions?.length ? extensions : ['*'],
-        });
+    try {
+      const dir = baseDir ? [await this.getPrefix(base), path].filter(Boolean).join('/') : fp;
+      const files = await invoke<FileItem[]>('read_dir', {
+        path: dir,
+        recursive: true,
+        extensions: extensions?.length ? extensions : ['*'],
+        followLinks,
+      });
 
-        return files.map((file) => ({
-          path: getRelativePath(file.path, fp),
-          size: file.size,
-        }));
-      } catch (e) {
-        console.error('Rust read_dir failed, falling back to JS recursion', e);
-      }
+      return files.map((file) => ({ ...file, path: getRelativePath(file.path, dir) }));
+    } catch (e) {
+      console.error('Rust read_dir failed, falling back to JS recursion', e);
     }
 
-    // Fallback to readDir for non-absolute paths or on error
     const entries = await readDir(fp, baseDir ? { baseDir } : undefined);
     const fileList: FileItem[] = [];
     const readDirRecursively = async (
@@ -630,7 +679,10 @@ export class NativeAppService extends BaseAppService {
   override isAppImage = Boolean(window.__READEST_IS_APPIMAGE);
   override isEink = Boolean(window.__READEST_IS_EINK);
   override hasTrafficLight = OS_TYPE === 'macos';
-  override hasWindow = !(OS_TYPE === 'ios' || OS_TYPE === 'android');
+  // Readest Lite (one window, no second webview) sets __READEST_SINGLE_WINDOW: books open in
+  // that window, as on mobile.
+  override hasWindow =
+    !(OS_TYPE === 'ios' || OS_TYPE === 'android') && !window.__READEST_SINGLE_WINDOW;
   override hasWindowBar = !(OS_TYPE === 'ios' || OS_TYPE === 'android');
   override hasContextMenu = !(OS_TYPE === 'ios' || OS_TYPE === 'android');
   // No desktop platform draws a rounded, transparent window anymore: the Linux
@@ -657,6 +709,9 @@ export class NativeAppService extends BaseAppService {
   // Keep the macOS App Store restriction separate from that iOS path.
   override canReadExternalDir = OS_TYPE === 'ios' || DIST_CHANNEL !== 'appstore';
   override supportsCoverThumbnailOptimization = true;
+  // Readest Lite's engine keeps every image it decodes at full size, and a library of synced
+  // covers ran a Kindle out of memory: there covers wait for their thumbnails.
+  override coverThumbnailsOnly = Boolean(window.__READEST_COVER_THUMBNAILS_ONLY);
   // WKWebView ignores `CanvasRenderingContext2D.filter`, so the Apple
   // platforms stay gated; Windows, Android and Linux are all Chromium.
   override supportsCanvasContext2DFilter = OS_TYPE !== 'ios' && OS_TYPE !== 'macos';
@@ -665,6 +720,10 @@ export class NativeAppService extends BaseAppService {
   override distChannel = DIST_CHANNEL;
   override storefrontRegionCode: string | null = null;
   override isOnlineCatalogsAccessible = true;
+  // Readest Lite on a Kindle has no browser to open (`__READEST_NO_BROWSER`).
+  override isBrowserSupported = !window.__READEST_NO_BROWSER;
+  // Set by Readest Lite's Kindle build.
+  override hasKeyboard = !window.__READEST_NO_KEYBOARD;
 
   private execDir?: string = undefined;
   private customRootDir?: string = undefined;
@@ -734,6 +793,12 @@ export class NativeAppService extends BaseAppService {
         this.unavailableRootDir = customRootDir;
         console.error('[nativeAppService] library root is not usable:', customRootDir);
       }
+    }
+    if (this.isMobile) {
+      staleCopiesRemoval ??= this.fs
+        .getPrefix('Cache')
+        .then(removeStaleCopies)
+        .catch((error) => console.warn('Failed to remove old copies of picked files:', error));
     }
     if (this.isIOSApp) {
       // No import from an earlier launch is still reading these. The launch
@@ -1021,7 +1086,7 @@ export class NativeAppService extends BaseAppService {
           if (typeof content === 'string') {
             await writeTextFile(shareablePath, content);
           } else if (content) {
-            await writeFile(shareablePath, new Uint8Array(content));
+            await this.writeFile(`shared/${filename}`, 'Temp', content);
           }
         }
         if (this.isIOSApp) {
@@ -1090,7 +1155,7 @@ export class NativeAppService extends BaseAppService {
     await mkdir(shareDir, { recursive: true });
     const srcPath = await this.resolveFilePath(`shared/${galleryName}`, 'Temp');
     try {
-      await writeFile(srcPath, new Uint8Array(content));
+      await this.writeFile(`shared/${galleryName}`, 'Temp', content);
       const res = await saveImageToGallery({
         srcPath,
         fileName: galleryName,

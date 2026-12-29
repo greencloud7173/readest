@@ -11,10 +11,11 @@ vi.mock('@/store/themeStore', () => ({
 }));
 
 vi.mock('@/store/readerStore', () => ({
-  useReaderStore: () => ({
+  useReaderStore: storeHook(() => ({
+    viewStates: {},
     hoveredBookKey: '',
     getViewSettings: () => ({ isEink: false, rtl: false, ...viewSettings }),
-  }),
+  })),
 }));
 
 const viewSettings: Record<string, unknown> = {};
@@ -22,6 +23,15 @@ const ttsState: Record<string, unknown> = {};
 vi.mock('@/app/reader/hooks/useTTSControl', () => ({
   useTTSControl: () => ttsState,
 }));
+
+vi.mock('@/context/EnvContext', () => ({
+  useEnv: () => ({ appService: { hasWindow: false, isIOSApp: true } }),
+}));
+
+const useScreenWakeLock = vi.hoisted(() => vi.fn());
+vi.mock('@/hooks/useScreenWakeLock', () => ({ useScreenWakeLock }));
+
+vi.mock('@/app/reader/hooks/useSpeakerSync', () => ({ useSpeakerSync: () => 0 }));
 
 vi.mock('@/app/reader/hooks/useTTSDownloads', () => ({
   useTTSDownloads: () => ({
@@ -87,6 +97,19 @@ vi.mock('@/app/reader/components/tts/TTSMiniPlayer', () => ({
   ),
 }));
 
+const speakerSearch = vi.hoisted(() => ({ asked: vi.fn(), ended: vi.fn() }));
+vi.mock('@/app/reader/components/tts/useSpeakerSearch', async () => {
+  const { useEffect } = await import('react');
+  return {
+    useSpeakerSearch: (...args: unknown[]) => {
+      speakerSearch.asked(...args);
+      useEffect(() => () => speakerSearch.ended(), []);
+      const search = { running: true, onToggle: () => {} };
+      return { service: { name: 'My Model' }, chapter: search, book: search };
+    },
+  };
+});
+
 vi.mock('@/app/reader/components/tts/TTSPlayerSheet', () => ({
   __esModule: true,
   default: ({
@@ -94,12 +117,14 @@ vi.mock('@/app/reader/components/tts/TTSPlayerSheet', () => ({
     activeSectionIndex,
     clientsReady,
     skipInterval,
+    speakerSearch,
     onClose,
   }: {
     isOpen: boolean;
     activeSectionIndex: number | null;
     clientsReady: boolean;
     skipInterval?: number;
+    speakerSearch?: { service: { name: string } };
     onClose: () => void;
   }) =>
     isOpen ? (
@@ -108,6 +133,7 @@ vi.mock('@/app/reader/components/tts/TTSPlayerSheet', () => ({
         data-active-section={activeSectionIndex}
         data-skip={skipInterval ?? 'none'}
         data-ready={String(clientsReady)}
+        data-search={speakerSearch?.service.name}
         onClick={onClose}
       />
     ) : null,
@@ -116,6 +142,14 @@ vi.mock('@/app/reader/components/tts/TTSPlayerSheet', () => ({
 import TTSControl from '@/app/reader/components/tts/TTSControl';
 import { useSettingsStore } from '@/store/settingsStore';
 import type { SystemSettings } from '@/types/settings';
+
+// A store hook called with a selector, or without one for the whole state.
+const { storeHook } = vi.hoisted(() => ({
+  storeHook:
+    <T extends object>(state: () => T) =>
+    (select?: (s: T) => unknown) =>
+      select ? select(state()) : state(),
+}));
 
 const gridInsets = { top: 0, right: 0, bottom: 0, left: 0 };
 
@@ -128,6 +162,7 @@ describe('TTSControl', () => {
       ttsClientsInited: true,
       showIndicator: true,
       showBackToCurrentTTSLocation: false,
+      isTTSActive: true,
       ttsSectionIndex: 2,
       getController: () => null,
       timeoutOption: 0,
@@ -228,6 +263,19 @@ describe('TTSControl', () => {
     expect(screen.getByTestId('player-sheet').getAttribute('data-active-section')).toBe('2');
   });
 
+  test('a search for speakers goes on when the player is closed', () => {
+    const { unmount } = render(<TTSControl bookKey='b1' gridInsets={gridInsets} />);
+    fireEvent.click(screen.getByTestId('mini-player'));
+    const sheet = screen.getByTestId('player-sheet');
+    expect(sheet.getAttribute('data-search')).toBe('My Model');
+    expect(speakerSearch.asked.mock.lastCall!.slice(0, 3)).toEqual(['b1', true, 2]);
+    fireEvent.click(sheet);
+    expect(screen.queryByTestId('player-sheet')).toBeNull();
+    expect(speakerSearch.ended).not.toHaveBeenCalled();
+    unmount();
+    expect(speakerSearch.ended).toHaveBeenCalledOnce();
+  });
+
   test('a saved skip interval reaches both players only while narration supports time skips', () => {
     const { settings } = useSettingsStore.getState();
     useSettingsStore.setState({
@@ -303,5 +351,46 @@ describe('TTSControl', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  // #8663
+  describe('Keep Screen Awake During Read Aloud', () => {
+    const saved = useSettingsStore.getState().settings;
+    // As saveSysSettings does: the same settings object, changed in place.
+    const turn = (ttsScreenWakeLock: boolean) => {
+      const { settings, setSettings } = useSettingsStore.getState();
+      settings.ttsScreenWakeLock = ttsScreenWakeLock;
+      setSettings(settings);
+    };
+    const wakeLockRequested = () => useScreenWakeLock.mock.lastCall?.[0];
+
+    beforeEach(() => useSettingsStore.setState({ settings: { ...saved } as SystemSettings }));
+    afterEach(() => useSettingsStore.setState({ settings: saved }));
+
+    test('holds the screen on while the voice reads and lets go on pause', () => {
+      turn(true);
+      const { rerender } = render(<TTSControl bookKey='b1' gridInsets={gridInsets} />);
+      expect(useScreenWakeLock).toHaveBeenLastCalledWith(true, false, true);
+
+      ttsState['isPlaying'] = false;
+      rerender(<TTSControl bookKey='b1' gridInsets={gridInsets} />);
+      expect(wakeLockRequested()).toBe(false);
+
+      ttsState['isPlaying'] = true;
+      rerender(<TTSControl bookKey='b1' gridInsets={gridInsets} />);
+      expect(wakeLockRequested()).toBe(true);
+    });
+
+    test('follows the switch while the voice reads', () => {
+      turn(false);
+      render(<TTSControl bookKey='b1' gridInsets={gridInsets} />);
+      expect(wakeLockRequested()).toBe(false);
+
+      act(() => turn(true));
+      expect(wakeLockRequested()).toBe(true);
+
+      act(() => turn(false));
+      expect(wakeLockRequested()).toBe(false);
+    });
   });
 });

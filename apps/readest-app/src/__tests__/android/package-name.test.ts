@@ -19,11 +19,13 @@ describe('Android fork package identity', () => {
     const mainActivity = read(
       'src-tauri/gen/android/app/src/main/java/com/greencloud7173/readest/MainActivity.kt',
     );
-    const jni = read('src-tauri/src/android/eink.rs');
+    const einkIdentity = read(
+      'src-tauri/gen/android/app/src/main/java/com/greencloud7173/readest/EinkIdentity.kt',
+    );
 
     expect(gradle).toContain(`namespace = "${packageName}"`);
     expect(gradle).toContain(`applicationId = "${packageName}"`);
     expect(mainActivity).toContain(`package ${packageName}`);
-    expect(jni).toContain('Java_com_greencloud7173_readest_MainActivity_isEinkDevice');
+    expect(einkIdentity).toContain(`package ${packageName}`);
   });
 });

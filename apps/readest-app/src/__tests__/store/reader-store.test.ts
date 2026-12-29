@@ -102,7 +102,6 @@ function seedViewState(key: string, overrides: Record<string, unknown> = {}) {
         ttsEnabled: false,
         autoScrollEnabled: false,
         drawingEnabled: false,
-        syncing: false,
         gridInsets: null,
         previewMode: false,
         viewSettings: null,
@@ -361,17 +360,6 @@ describe('readerStore', () => {
     });
   });
 
-  describe('setIsSyncing', () => {
-    test('sets syncing on view state', () => {
-      seedViewState('book-1');
-      useReaderStore.getState().setIsSyncing('book-1', true);
-      expect(useReaderStore.getState().viewStates['book-1']!.syncing).toBe(true);
-
-      useReaderStore.getState().setIsSyncing('book-1', false);
-      expect(useReaderStore.getState().viewStates['book-1']!.syncing).toBe(false);
-    });
-  });
-
   describe('getGridInsets / setGridInsets', () => {
     test('getGridInsets returns default insets for missing key', () => {
       const insets = useReaderStore.getState().getGridInsets('missing');
@@ -399,6 +387,83 @@ describe('readerStore', () => {
     });
   });
 
+  describe('setProgress', () => {
+    // foliate repeats each page turn's relocate once its scroll settles, with the same location.
+    test('a repeated location leaves the library and the book config unchanged', () => {
+      seedViewState('abc-1', { isPrimary: true });
+      useBookDataStore.setState({
+        booksData: {
+          abc: { id: 'abc', config: { updatedAt: 0 }, isFixedLayout: false } as unknown as BookData,
+        },
+      });
+      const book: { hash: string; readingStatus: string; progress?: [number, number] } = {
+        hash: 'abc',
+        readingStatus: 'reading',
+      };
+      const { getBookByHash, updateBookProgress } = useLibraryStore.getState();
+      vi.mocked(getBookByHash).mockImplementation(() => book as never);
+      vi.mocked(updateBookProgress).mockReset();
+      vi.mocked(updateBookProgress).mockImplementation((_hash, progress) => {
+        book.progress = progress;
+      });
+      const listener = vi.fn();
+      const unsubscribe = useBookDataStore.subscribe(listener);
+      const relocate = () =>
+        useReaderStore
+          .getState()
+          .setProgress(
+            'abc-1',
+            'epubcfi(/6/4!/2)',
+            {} as never,
+            undefined,
+            { current: 0, total: 3 } as never,
+            { current: 4, next: 5, total: 100 } as never,
+            {} as never,
+            {} as Range,
+            0.05,
+          );
+      relocate();
+      relocate();
+      expect(updateBookProgress).toHaveBeenCalledTimes(1);
+      expect(listener).toHaveBeenCalledTimes(1);
+      expect(useBookDataStore.getState().booksData['abc']!.config!.location).toBe(
+        'epubcfi(/6/4!/2)',
+      );
+      unsubscribe();
+    });
+
+    // Only the reader finishes a book, on the page after its last one (#9643).
+    test.each([
+      ['a book', false, [1000, 1000]],
+      ['a comic', true, [20, 20]],
+    ])('the last page does not finish %s', (_name, isFixedLayout, progress) => {
+      seedViewState('abc-1', { isPrimary: true });
+      useBookDataStore.setState({
+        booksData: {
+          abc: { id: 'abc', config: { updatedAt: 0 }, isFixedLayout } as unknown as BookData,
+        },
+      });
+      const { getBookByHash, updateBookProgress } = useLibraryStore.getState();
+      const book = { hash: 'abc', readingStatus: 'reading' };
+      vi.mocked(getBookByHash).mockImplementation(() => book as never);
+      vi.mocked(updateBookProgress).mockReset();
+      useReaderStore
+        .getState()
+        .setProgress(
+          'abc-1',
+          'epubcfi(/6/38)',
+          {} as never,
+          undefined,
+          { current: 19, total: 20 } as never,
+          { current: 999, next: 1000, total: 1000 } as never,
+          {} as never,
+          {} as Range,
+          1,
+        );
+      expect(updateBookProgress).toHaveBeenCalledWith('abc', progress, 'reading');
+    });
+  });
+
   describe('setting a value a view state already holds', () => {
     // BookmarkToggler sets the ribbon after every page turn; each notification re-rendered every
     // component subscribed to the whole store, the reader page included
@@ -412,7 +477,6 @@ describe('readerStore', () => {
       store.setDrawingEnabled('book-1', false);
       store.setAutoScrollEnabled('book-1', false);
       store.setIsLoading('book-1', false);
-      store.setIsSyncing('book-1', false);
       store.setViewInited('book-1', false);
       store.setPreviewMode('book-1', false);
       store.setGridInsets('book-1', { top: 1, right: 2, bottom: 3, left: 4 });

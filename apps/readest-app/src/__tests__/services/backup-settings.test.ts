@@ -35,6 +35,7 @@ function makeSettings(overrides: Partial<SystemSettings> = {}): SystemSettings {
     localBooksDir: '/Users/me/Books',
     customRootDir: '/Users/me/readest',
     externalLibraryFolders: ['/Users/me/Duokan', '/Users/me/Calibre'],
+    fontFolders: ['/Users/me/Fonts'],
     keepLogin: true,
     screenBrightness: 0.7,
     autoScreenBrightness: false,
@@ -67,6 +68,7 @@ function makeSettings(overrides: Partial<SystemSettings> = {}): SystemSettings {
         name: 'My LLM',
         baseUrl: 'https://api.example.com/v1',
         apiKey: 'tr-secret',
+        customHeaders: { 'X-Secret': 'tr-header' },
         addedAt: 1,
         updatedAt: 1,
       },
@@ -77,6 +79,7 @@ function makeSettings(overrides: Partial<SystemSettings> = {}): SystemSettings {
         name: 'My TTS',
         baseUrl: 'https://tts.example.com/v1',
         apiKey: 'tts-secret',
+        customHeaders: { 'X-Secret': 'tts-header' },
         model: 'tts-1',
         addedAt: 1,
         updatedAt: 1,
@@ -167,7 +170,20 @@ describe('sanitizeSettingsForBackup - blacklist', () => {
     expect(out['localBooksDir']).toBeUndefined();
     expect(out['customRootDir']).toBeUndefined();
     expect(out['externalLibraryFolders']).toBeUndefined();
+    expect(out['fontFolders']).toBeUndefined();
     expect(out['savedBookCoverForLockScreenPath']).toBeUndefined();
+  });
+
+  it("leaves out the groups of this device's watched folders, and keeps them on restore", () => {
+    const here = { '/Users/me/Books': { 'Books/SciFi': 'Books/Space' } };
+    const elsewhere = { 'C:\\Books': { Books: 'Library' } };
+    const current = makeSettings({ autoImportFolderGroups: here });
+    expect(rec(sanitizeSettingsForBackup(current))['autoImportFolderGroups']).toBeUndefined();
+    const restored = mergeRestoredSettings(
+      current,
+      makeSettings({ autoImportFolderGroups: elsewhere }),
+    );
+    expect(restored.autoImportFolderGroups).toEqual(here);
   });
 
   it('strips the per-device Obsidian vault settings', () => {
@@ -301,8 +317,10 @@ describe('sanitizeSettingsForBackup - credentials', () => {
     expect(out.opdsCatalogs[0]!.username).toBeUndefined();
     expect(out.opdsCatalogs[0]!.password).toBeUndefined();
     expect(out.customTranslators![0]!.apiKey).toBeUndefined();
+    expect(out.customTranslators![0]!.customHeaders).toBeUndefined();
     expect(out.customTranslators![0]!.baseUrl).toBe('https://api.example.com/v1');
     expect(out.customTTSServices![0]!.apiKey).toBeUndefined();
+    expect(out.customTTSServices![0]!.customHeaders).toBeUndefined();
     expect(out.customTTSServices![0]!.baseUrl).toBe('https://tts.example.com/v1');
   });
 
@@ -319,6 +337,21 @@ describe('sanitizeSettingsForBackup - credentials', () => {
     });
     expect(rec(out.grimmory)['password']).toBeUndefined();
     expect(rec(out.grimmory)['customHeaders']).toBeUndefined();
+  });
+
+  it('leaves out a Grimmory OIDC sign-in, whose tokens stay in the keychain', () => {
+    const oidc = { serverUrl: 'https://grimmory.device', username: 'me' };
+    const device = makeSettings({
+      grimmory: { ...DEFAULT_GRIMMORY_SETTINGS, enabled: true, oidc },
+    });
+    const backup = sanitizeSettingsForBackup(device, { includeCredentials: true });
+    expect(rec(backup.grimmory)['oidc']).toBeUndefined();
+    // Restored on this device the sign-in is still there, on another it can't be.
+    expect(mergeRestoredSettings(device, backup).grimmory).toMatchObject({ enabled: true, oidc });
+    const fresh = makeSettings({ grimmory: DEFAULT_GRIMMORY_SETTINGS });
+    const other = mergeRestoredSettings(fresh, backup);
+    expect(other.grimmory.oidc).toBeUndefined();
+    expect(other.grimmory.enabled).toBe(false);
   });
 
   it('strips each server address with the credentials sent to it', () => {
@@ -450,6 +483,49 @@ describe('mergeRestoredSettings', () => {
     });
   });
 
+  it('leaves the AniList sign-in out of a backup, and this device’s alone on restore', () => {
+    const anilist = {
+      enabled: true,
+      accessToken: 'device-token',
+      username: 'me',
+      series: {},
+      lastSyncedAt: 0,
+    };
+    const link = { mediaId: 30642, title: 'Vinland Saga' };
+    const series = { 'Vinland Saga': { ...link, progress: 6 } };
+    const backup = sanitizeSettingsForBackup(
+      makeSettings({ anilist: { ...anilist, accessToken: 'x', username: 'other', series } }),
+    );
+    expect(JSON.stringify(backup.anilist)).not.toMatch(/"x"|other/);
+    const merged = mergeRestoredSettings(makeSettings({ anilist }), backup);
+    expect(merged.anilist).toMatchObject({
+      accessToken: 'device-token',
+      username: 'me',
+      // Chapter 6 went to the other account: this one's list has to be asked.
+      series: { 'Vinland Saga': { ...link, progress: 0 } },
+    });
+  });
+
+  it('asks AniList about every linked series again after a restore', () => {
+    const anilist = { enabled: true, username: 'me', lastSyncedAt: 0 };
+    const own = { mediaId: 30642, title: 'Vinland Saga', progress: 6 };
+    const theirs = { mediaId: 30002, title: 'Berserk', progress: 12 };
+    const backup = sanitizeSettingsForBackup(
+      makeSettings({ anilist: { ...anilist, accessToken: 'theirs', series: { Berserk: theirs } } }),
+      { includeCredentials: true },
+    );
+    const merged = mergeRestoredSettings(
+      makeSettings({
+        anilist: { ...anilist, accessToken: 'mine', series: { 'Vinland Saga': own } },
+      }),
+      backup,
+    );
+    expect(merged.anilist).toMatchObject({
+      accessToken: 'theirs',
+      series: { 'Vinland Saga': { ...own, progress: 0 }, Berserk: { ...theirs, progress: 0 } },
+    });
+  });
+
   it('restores a NeoDB connection whole, never with this device’s app credentials', () => {
     const current = makeSettings({
       neodb: {
@@ -570,6 +646,52 @@ describe('mergeRestoredSettings', () => {
       bucket: 'mine',
     });
     expect(merged.aiSettings.openrouterBaseUrl).toBe('https://openrouter.ai/api/v1');
+  });
+
+  // Disconnect keeps the username, and KOReader Sync the password too, to fill
+  // in the form again. A backup made after it has no account to restore.
+  it.each([
+    [
+      'kosync',
+      { ...makeSettings().kosync, serverUrl: 'https://device.example', username: 'me' },
+      { userkey: '', enabled: false },
+    ],
+    [
+      'bookorbit',
+      {
+        ...DEFAULT_BOOKORBIT_SETTINGS,
+        enabled: true,
+        serverUrl: 'https://device.example',
+        username: 'me',
+        userkey: 'key',
+        password: 'pass',
+      },
+      { userkey: '', password: '', apiKey: '', enabled: false },
+    ],
+    [
+      'grimmory',
+      {
+        ...DEFAULT_GRIMMORY_SETTINGS,
+        enabled: true,
+        serverUrl: 'https://device.example',
+        username: 'me',
+        password: 'pass',
+      },
+      { password: '', oidc: undefined, enabled: false },
+    ],
+  ] as const)('keeps this device’s %s account when the backup’s was disconnected', (service, account, disconnect) => {
+    const device = makeSettings({ [service]: account });
+    const other = makeSettings({
+      [service]: {
+        ...account,
+        serverUrl: 'https://other.example',
+        username: 'other',
+        customHeaders: { 'X-Secret': 'other' },
+        ...disconnect,
+      },
+    });
+    const backup = sanitizeSettingsForBackup(other, { includeCredentials: true });
+    expect(mergeRestoredSettings(device, backup)[service]).toEqual(account);
   });
 
   it("keeps this device's WebDAV server and sign-in when the backup has none", () => {
@@ -926,6 +1048,8 @@ describe('mergeRestoredSettings', () => {
       });
       expect(merged.customTranslators![0]!.apiKey).toBe('tr-secret');
       expect(merged.customTTSServices![0]!.apiKey).toBe('tts-secret');
+      expect(merged.customTranslators![0]!.customHeaders).toEqual({ 'X-Secret': 'tr-header' });
+      expect(merged.customTTSServices![0]!.customHeaders).toEqual({ 'X-Secret': 'tts-header' });
     });
 
     it('keeps the OPDS sign-in token of a catalog this device signed in to', () => {
@@ -961,6 +1085,19 @@ describe('mergeRestoredSettings', () => {
       const device = makeSettings({ opdsCatalogs: [{ ...catalog, customHeaders: {} }] });
       const opdsCatalogs = [{ ...catalog, customHeaders: { 'X-Id': 'theirs' } }];
       expect(mergeRestoredSettings(device, { opdsCatalogs }).opdsCatalogs).toEqual(opdsCatalogs);
+    });
+
+    it("keeps a backup's own headers for a service that signs in with them alone", () => {
+      const lists = (header: string) => {
+        const { customTranslators, customTTSServices } = makeSettings();
+        const signIn = { apiKey: undefined, customHeaders: { 'X-Secret': header } };
+        return {
+          customTranslators: [{ ...customTranslators![0]!, ...signIn }],
+          customTTSServices: [{ ...customTTSServices![0]!, ...signIn }],
+        };
+      };
+      const merged = mergeRestoredSettings(makeSettings(lists('device')), lists('backup'));
+      expect(merged).toMatchObject(lists('backup'));
     });
 
     it('never gives a sign-in to another address', () => {

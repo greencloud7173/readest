@@ -53,7 +53,15 @@ impl<R: Runtime> Default for DirectoryCallbackState<R> {
 
 /// Initializes the plugin.
 pub fn init<R: Runtime>() -> TauriPlugin<R> {
-    Builder::new("native-bridge")
+    // The app calls this before UIApplicationMain, while iOS still takes it.
+    #[cfg(target_os = "ios")]
+    unsafe {
+        mobile::register_background_refresh()
+    };
+    let builder = Builder::new("native-bridge");
+    #[cfg(desktop)]
+    let builder = builder.on_page_load(|webview, _| desktop::remove_page_covers(webview));
+    builder
         .invoke_handler(tauri::generate_handler![
             commands::auth_with_safari,
             commands::auth_with_custom_tab,
