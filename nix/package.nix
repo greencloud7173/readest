@@ -152,8 +152,10 @@ rustPlatform.buildRustPackage (finalAttrs: {
       --replace-fail '"productName": "Readest"' '"productName": "readest"'
     jq 'del(.plugins."deep-link")' src-tauri/tauri.conf.json | sponge src-tauri/tauri.conf.json
     substituteInPlace src/services/constants.ts \
-      --replace-fail "autoCheckUpdates: true" "autoCheckUpdates: false" \
-      --replace-fail "telemetryEnabled: true" "telemetryEnabled: false"
+      --replace-fail "autoCheckUpdates: true" "autoCheckUpdates: false"
+    # The fork disables telemetry by default. Keep this as a build-time
+    # assertion so an upstream sync cannot silently turn collection back on.
+    grep -Fq "telemetryEnabled: false" src/services/constants.ts
 
     jq '.version = "${finalAttrs.version}"' package.json | sponge package.json
 
