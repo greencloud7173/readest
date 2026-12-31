@@ -72,6 +72,12 @@ pub struct UseBackgroundAudioRequest {
     pub enabled: bool,
 }
 
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetHideRecentAppsSnapshotRequest {
+    pub enabled: bool,
+}
+
 /// Acquire/release the Android WifiManager MulticastLock so LocalSend
 /// discovery announcements are delivered while the service runs.
 #[derive(Debug, Deserialize, Serialize)]

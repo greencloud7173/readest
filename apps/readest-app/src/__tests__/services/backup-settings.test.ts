@@ -38,6 +38,7 @@ function makeSettings(overrides: Partial<SystemSettings> = {}): SystemSettings {
     fontFolders: ['/Users/me/Fonts'],
     keepLogin: true,
     screenBrightness: 0.7,
+    hideRecentAppsSnapshot: true,
     autoScreenBrightness: false,
     lastOpenBooks: ['book-1', 'book-2'],
     savedBookCoverForLockScreen: 'cover',
@@ -242,6 +243,7 @@ describe('sanitizeSettingsForBackup - blacklist', () => {
     const out = rec(sanitizeSettingsForBackup(makeSettings()));
     expect(out['lastOpenBooks']).toBeUndefined();
     expect(out['screenBrightness']).toBeUndefined();
+    expect(out['hideRecentAppsSnapshot']).toBeUndefined();
   });
 
   it('strips schema versioning fields', () => {

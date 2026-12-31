@@ -301,6 +301,8 @@
   "Security": "安全",
   "Allow JavaScript": "允許 JavaScript",
   "Enable only if you trust the file.": "建議僅在您信任該檔案時啟用",
+  "Hide Snapshot in Recent Apps": "在最近任務中隱藏快照",
+  "Hide Readest's preview when it is in the background. Screenshots remain available while using Readest.": "切換到背景時隱藏 Readest 的預覽內容。在前景使用 Readest 時仍可正常截圖。",
   "Sort TOC by Page": "依頁碼排序目錄",
   "Search in {{count}} Book(s)..._other": "在 {{count}} 本書中搜尋...",
   "{{count}} book(s)_other": "{{count}} 本書",

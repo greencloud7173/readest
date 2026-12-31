@@ -95,6 +95,7 @@ vi.mock('@/utils/bridge', () => ({
   copyURIToPath: vi.fn().mockResolvedValue({ path: '' }),
   getStorefrontRegionCode: vi.fn().mockResolvedValue({ regionCode: null }),
   hasAmbientLightSensor: vi.fn().mockResolvedValue({ available: false }),
+  setHideRecentAppsSnapshot: vi.fn().mockResolvedValue(undefined),
 }));
 
 vi.mock('@/utils/file', () => ({

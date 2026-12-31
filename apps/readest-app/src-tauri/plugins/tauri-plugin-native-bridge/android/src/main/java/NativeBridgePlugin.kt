@@ -149,6 +149,11 @@ class SetScreenBrightnessRequestArgs {
 }
 
 @InvokeArg
+class SetHideRecentAppsSnapshotArgs {
+    var enabled: Boolean = false
+}
+
+@InvokeArg
 class OpenExternalUrlArgs {
     var url: String? = null
 }
@@ -360,6 +365,9 @@ class NativeBridgePlugin(private val activity: Activity): Plugin(activity) {
     // packets without it. Released in onDestroy.
     private var multicastLock: android.net.wifi.WifiManager.MulticastLock? = null
 
+    private var activityResumed = false
+    private var recentAppsSnapshotProtected = false
+
     // The in-app browser presented by `open_web_browser` (#5775); null when closed.
     private var activeWebBrowser: WebBrowserController? = null
 
@@ -439,6 +447,8 @@ class NativeBridgePlugin(private val activity: Activity): Plugin(activity) {
 
     companion object {
         private const val GAMEPAD_CONNECTION_EVENT = "gamepad-connection"
+        private const val RECENT_APPS_SNAPSHOT_PREFS_NAME = "readest_recent_apps_snapshot_v1"
+        private const val HIDE_RECENT_APPS_SNAPSHOT_PREF = "hide_recent_apps_snapshot"
         private const val REQUEST_MANAGE_STORAGE = 1001
         private const val FOLDER_PICKER_REQUEST_CODE = 1002
         private const val FILE_PICKER_REQUEST_CODE = 1003
@@ -505,6 +515,12 @@ class NativeBridgePlugin(private val activity: Activity): Plugin(activity) {
         gamepadConnected = hasConnectedGamepad()
         inputManager?.registerInputDeviceListener(gamepadInputListener, null)
         activity.application.registerActivityLifecycleCallbacks(lifecycleCallbacks)
+        activityResumed = true
+        updateRecentAppsSnapshotProtection(
+            activity,
+            isHideRecentAppsSnapshotEnabled(),
+            inForeground = true,
+        )
         var buttons = Insets.NONE
         ViewCompat.setOnApplyWindowInsetsListener(activity.findViewById(android.R.id.content)) { view, insets ->
             val current = navigationButtonInsets()
@@ -530,15 +546,60 @@ class NativeBridgePlugin(private val activity: Activity): Plugin(activity) {
     // Tauri declares Plugin.onResume but never registers the observer that calls it.
     private val lifecycleCallbacks = object : Application.ActivityLifecycleCallbacks {
         override fun onActivityResumed(resumed: Activity) {
-            if (resumed === activity) releaseBrightnessOverride()
+            if (resumed !== activity) return
+            activityResumed = true
+            releaseBrightnessOverride()
+            updateRecentAppsSnapshotProtection(
+                resumed,
+                isHideRecentAppsSnapshotEnabled(),
+                inForeground = true,
+            )
         }
 
         override fun onActivityCreated(a: Activity, b: Bundle?) {}
         override fun onActivityStarted(a: Activity) {}
-        override fun onActivityPaused(a: Activity) {}
+        override fun onActivityPaused(paused: Activity) {
+            if (paused !== activity) return
+            activityResumed = false
+            updateRecentAppsSnapshotProtection(
+                paused,
+                isHideRecentAppsSnapshotEnabled(),
+                inForeground = false,
+            )
+        }
         override fun onActivityStopped(a: Activity) {}
         override fun onActivitySaveInstanceState(a: Activity, b: Bundle) {}
         override fun onActivityDestroyed(a: Activity) {}
+    }
+
+    private fun isHideRecentAppsSnapshotEnabled(): Boolean =
+        activity.getSharedPreferences(RECENT_APPS_SNAPSHOT_PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(HIDE_RECENT_APPS_SNAPSHOT_PREF, false)
+
+    /**
+     * Android 13+ can omit only the recents screenshot. FLAG_SECURE covers
+     * older releases and prevents a stale thumbnail from surviving while the
+     * activity is paused; it is cleared as soon as the activity resumes, so
+     * foreground screenshots remain available.
+     */
+    private fun updateRecentAppsSnapshotProtection(
+        target: Activity,
+        enabled: Boolean,
+        inForeground: Boolean,
+    ) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            target.setRecentsScreenshotEnabled(!enabled)
+        }
+
+        if (enabled && !inForeground) {
+            if (!recentAppsSnapshotProtected) {
+                target.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                recentAppsSnapshotProtected = true
+            }
+        } else if (recentAppsSnapshotProtected) {
+            target.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            recentAppsSnapshotProtected = false
+        }
     }
 
     // The system owns brightness across a background trip: drop our window
@@ -1311,6 +1372,25 @@ class NativeBridgePlugin(private val activity: Activity): Plugin(activity) {
             ret.put("error", e.message)
         }
         invoke.resolve(ret)
+    }
+
+    @Command
+    fun set_hide_recent_apps_snapshot(invoke: Invoke) {
+        val args = invoke.parseArgs(SetHideRecentAppsSnapshotArgs::class.java)
+        try {
+            activity.getSharedPreferences(RECENT_APPS_SNAPSHOT_PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean(HIDE_RECENT_APPS_SNAPSHOT_PREF, args.enabled)
+                .apply()
+            updateRecentAppsSnapshotProtection(
+                activity,
+                args.enabled,
+                inForeground = activityResumed,
+            )
+            invoke.resolve()
+        } catch (e: Exception) {
+            invoke.reject(e.message ?: "Failed to update recent-apps snapshot privacy")
+        }
     }
 
     @Command
