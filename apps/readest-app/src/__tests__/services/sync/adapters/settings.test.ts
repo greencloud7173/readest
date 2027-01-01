@@ -140,6 +140,7 @@ describe('settingsAdapter', () => {
         // not in whitelist:
         telemetryEnabled: true,
         screenBrightness: 0.5,
+        hideRecentAppsSnapshot: true,
         localBooksDir: '/should/not/sync',
       } as unknown as Partial<SystemSettings>,
     };
@@ -147,6 +148,7 @@ describe('settingsAdapter', () => {
     expect(fields['globalReadSettings.userHighlightColors']).toEqual(userColors);
     expect(fields['telemetryEnabled']).toBeUndefined();
     expect(fields['screenBrightness']).toBeUndefined();
+    expect(fields['hideRecentAppsSnapshot']).toBeUndefined();
     expect(fields['localBooksDir']).toBeUndefined();
   });
 

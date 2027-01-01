@@ -246,6 +246,25 @@ impl<R: Runtime> NativeBridge<R> {
 }
 
 impl<R: Runtime> NativeBridge<R> {
+    pub fn set_hide_recent_apps_snapshot(
+        &self,
+        payload: SetHideRecentAppsSnapshotRequest,
+    ) -> crate::Result<()> {
+        #[cfg(target_os = "android")]
+        {
+            self.0
+                .run_mobile_plugin("set_hide_recent_apps_snapshot", payload)
+                .map_err(Into::into)
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            let _ = payload;
+            Ok(())
+        }
+    }
+}
+
+impl<R: Runtime> NativeBridge<R> {
     pub fn get_screen_brightness(&self) -> crate::Result<GetScreenBrightnessResponse> {
         self.0
             .run_mobile_plugin("get_screen_brightness", ())

@@ -666,6 +666,12 @@ export interface SystemSettings {
   autoCheckUpdates: boolean;
   updateChannel: 'stable' | 'nightly';
   screenWakeLock: boolean;
+  /**
+   * Android only: hide Readest's preview in the recent-apps screen when the
+   * app moves to the background. Device-local; foreground screenshots remain
+   * available.
+   */
+  hideRecentAppsSnapshot: boolean;
   /** Keep the screen awake only while Read Aloud plays. */
   ttsScreenWakeLock: boolean;
   /** Mobile: open links in books, notes and dictionaries over the reader (#9518). */

@@ -294,6 +294,13 @@ impl<R: Runtime> NativeBridge<R> {
         Err(crate::Error::UnsupportedPlatformError)
     }
 
+    pub fn set_hide_recent_apps_snapshot(
+        &self,
+        _payload: SetHideRecentAppsSnapshotRequest,
+    ) -> crate::Result<()> {
+        Err(crate::Error::UnsupportedPlatformError)
+    }
+
     pub fn get_screen_brightness(&self) -> crate::Result<GetScreenBrightnessResponse> {
         Err(crate::Error::UnsupportedPlatformError)
     }

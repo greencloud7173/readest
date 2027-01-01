@@ -54,6 +54,7 @@ import {
   getStorefrontRegionCode,
   hasAmbientLightSensor,
   saveImageToGallery,
+  setHideRecentAppsSnapshot,
 } from '@/utils/bridge';
 import { galleryFileName } from '@/utils/image';
 import { copyFiles } from '@/utils/files';
@@ -826,6 +827,11 @@ export class NativeAppService extends BaseAppService {
       } catch (err) {
         console.warn('[nativeAppService] hasAmbientLightSensor failed:', err);
         this.hasAmbientLightSensor = false;
+      }
+      try {
+        await setHideRecentAppsSnapshot(!!settings.hideRecentAppsSnapshot);
+      } catch (err) {
+        console.warn('[nativeAppService] setHideRecentAppsSnapshot failed:', err);
       }
     }
     await this.prepareBooksDir();

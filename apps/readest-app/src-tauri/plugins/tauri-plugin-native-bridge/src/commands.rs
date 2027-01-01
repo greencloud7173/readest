@@ -185,6 +185,14 @@ pub(crate) async fn set_screen_wake_lock<R: Runtime>(
 }
 
 #[command]
+pub(crate) async fn set_hide_recent_apps_snapshot<R: Runtime>(
+    app: AppHandle<R>,
+    payload: SetHideRecentAppsSnapshotRequest,
+) -> Result<()> {
+    app.native_bridge().set_hide_recent_apps_snapshot(payload)
+}
+
+#[command]
 pub(crate) async fn get_screen_brightness<R: Runtime>(
     app: AppHandle<R>,
 ) -> Result<GetScreenBrightnessResponse> {

@@ -10,6 +10,7 @@ import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
 const osTypeMock = vi.fn().mockReturnValue('android');
 
 const saveImageToGalleryMock = vi.fn().mockResolvedValue({ success: true, uri: 'content://1' });
+const setHideRecentAppsSnapshotMock = vi.fn().mockResolvedValue(undefined);
 
 vi.mock('@tauri-apps/plugin-os', () => ({
   type: () => osTypeMock(),
@@ -59,6 +60,7 @@ vi.mock('@/utils/bridge', () => ({
   getStorefrontRegionCode: vi.fn().mockResolvedValue({ regionCode: null }),
   saveImageToGallery: (...args: unknown[]) => saveImageToGalleryMock(...args),
   hasAmbientLightSensor: vi.fn().mockResolvedValue({ available: true }),
+  setHideRecentAppsSnapshot: (...args: unknown[]) => setHideRecentAppsSnapshotMock(...args),
 }));
 
 vi.mock('@/utils/file', () => ({
@@ -100,10 +102,17 @@ describe('NativeAppService.saveImageToGallery', () => {
   beforeEach(() => {
     saveImageToGalleryMock.mockClear();
     saveImageToGalleryMock.mockResolvedValue({ success: true, uri: 'content://1' });
+    setHideRecentAppsSnapshotMock.mockClear();
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+
+  test('reapplies the Android recent-apps privacy preference at startup', async () => {
+    await initAndroidService();
+
+    expect(setHideRecentAppsSnapshotMock).toHaveBeenCalledWith(false);
   });
 
   test('writes a large image in pieces (#9565)', async () => {

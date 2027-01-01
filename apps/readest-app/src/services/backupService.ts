@@ -120,6 +120,8 @@ export const BACKUP_SETTINGS_BLACKLIST = [
   'dropbox.accountLabel',
   'grimmory.oidc',
   'readestCloud.disabledAt',
+  // Android-only privacy policy, so another device keeps its own choice.
+  'hideRecentAppsSnapshot',
   // Transient runtime state — book keys may not exist post-restore; screen
   // brightness is live device state.
   'lastOpenBooks',

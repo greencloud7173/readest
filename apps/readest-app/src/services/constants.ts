@@ -282,6 +282,7 @@ export const DEFAULT_SYSTEM_SETTINGS: Partial<SystemSettings> = {
   autoCheckUpdates: true,
   updateChannel: 'nightly',
   screenWakeLock: false,
+  hideRecentAppsSnapshot: false,
   ttsScreenWakeLock: false,
   openLinksInApp: false,
   coverScreenEnabled: false,
