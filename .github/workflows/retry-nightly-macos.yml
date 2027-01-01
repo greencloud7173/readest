@@ -1,0 +1,50 @@
+# GitHub-hosted macOS runners occasionally cancel a job before assigning a
+# runner. There is no step to retry in that case, so watch the completed Nightly
+# run and ask GitHub to re-run only its failed macOS build job.
+#
+# Attempts are capped at three total (the original run plus two retries) so a
+# deterministic build failure cannot loop forever.
+name: Retry Nightly macOS
+
+on:
+  workflow_run:
+    workflows: ["Nightly Readest"]
+    types: [completed]
+
+permissions:
+  actions: write
+
+jobs:
+  retry-macos:
+    if: >-
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.run_attempt < 3
+    runs-on: ubuntu-latest
+    steps:
+      - name: Re-run failed macOS build job
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          set -euo pipefail
+
+          job_ids=$(gh api \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2026-03-10" \
+            --paginate \
+            "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/jobs?filter=latest&per_page=100" \
+            --jq '.jobs[] | select(.name | startswith("build (macos-latest, macos,")) | select(.conclusion == "failure" or .conclusion == "cancelled" or .conclusion == "timed_out") | .id')
+
+          if [ -z "$job_ids" ]; then
+            echo "No failed macOS build job found; nothing to retry."
+            exit 0
+          fi
+
+          for job_id in $job_ids; do
+            echo "Retrying macOS build job ${job_id} (attempt ${RUN_ATTEMPT}/3)"
+            gh api --method POST \
+              -H "Accept: application/vnd.github+json" \
+              -H "X-GitHub-Api-Version: 2026-03-10" \
+              "repos/${GITHUB_REPOSITORY}/actions/jobs/${job_id}/rerun"
+          done
