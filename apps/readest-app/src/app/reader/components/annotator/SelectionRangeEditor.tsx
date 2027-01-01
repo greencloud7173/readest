@@ -263,6 +263,7 @@ const SelectionRangeEditor: React.FC<SelectionRangeEditorProps> = ({
           dragPoint={loupePoint}
           isVertical={isVertical}
           color={handleColorHex}
+          showSelection
         />
       )}
     </div>
