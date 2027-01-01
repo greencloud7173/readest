@@ -1,5 +1,6 @@
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { page } from 'vitest/browser';
+import { attachLoupeHighlights } from '@/app/reader/utils/loupeHighlights';
 import type { BookDoc } from '@/libs/document';
 import type { Renderer } from '@/types/view';
 import { Overlayer } from 'foliate-js/overlayer.js';
@@ -134,6 +135,43 @@ describe.each(['scrolled', 'paginated'])('magnifier in %s mode (readest#8622)', 
     );
     await frames();
     expect(await dragOverWord(doc), OFF).toBeLessThan(5);
+  }, 30000);
+
+  it('keeps the colors and shapes of existing and edited marks inside the loupe', async () => {
+    let layer: Overlayer;
+    const doc = await open((event) => {
+      const { doc, attach } = (event as CustomEvent).detail;
+      layer = new Overlayer(doc);
+      attach(layer);
+    });
+    const range = doc.createRange();
+    range.selectNodeContents(doc.getElementById('word')!);
+    await paginator.goTo({ index: 0, anchor: () => range });
+    await frames();
+    const frame = doc.defaultView!.frameElement!.getBoundingClientRect();
+    const word = center(doc.getElementById('word')!);
+    paginator.style.setProperty('--overlayer-highlight-opacity', '0.55');
+    layer!.add('saved', range, Overlayer.highlight, { color: 'gold' });
+    layer!.add('edit', range, Overlayer.squiggly, { color: 'purple' });
+    paginator.showLoupe?.(frame.left + word.x, frame.top + word.y, OPTIONS);
+    const highlights = attachLoupeHighlights(paginator, false)!;
+    const copy = highlights.element.shadowRoot!;
+    const saved = copy.querySelector('g[fill="gold"]')!;
+    expect(getComputedStyle(saved).opacity).toBe('0.55');
+    const wave = copy.querySelector('g[stroke="purple"] path')!;
+    expect(wave.getAttribute('d')).toContain('q');
+    const lens = doc.documentElement.lastElementChild!;
+    expect(Math.abs(center(wave).x - center(lens).x)).toBeLessThan(5);
+
+    // The annotation editor replaces a preview after the handle has moved.
+    range.setEnd(range.startContainer.firstChild!, 3);
+    layer!.add('edit', range, Overlayer.underline, { color: 'teal' });
+    await frames();
+    expect(wave.isConnected).toBe(false);
+    expect(copy.querySelector('g[fill="teal"] rect')).toBeTruthy();
+    expect(saved.isConnected).toBe(true);
+    highlights.destroy();
+    expect(saved.isConnected).toBe(false);
   }, 30000);
 
   it('has no highlight over it, and keeps those around it (readest#9730)', async () => {

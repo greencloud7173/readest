@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { page } from 'vitest/browser';
+import { attachLoupeHighlights } from '@/app/reader/utils/loupeHighlights';
 import type { ViewSettings } from '@/types/book';
 import type { Renderer } from '@/types/view';
 import { applyFixedlayoutStyles } from '@/utils/style';
@@ -148,6 +149,46 @@ const colorsAt = async (points: { x: number; y: number }[]) => {
 };
 
 describe('magnifier over a fixed-layout page (readest#9730)', () => {
+  it('tints only the selected side as the moving end crosses the anchor', async () => {
+    const view = await open([epubSection()]);
+    const doc = await docOf(0);
+    doc.documentElement.style.setProperty('--theme-bg-color', 'white');
+    const word = doc.getElementById('word')!;
+    word.style.cssText = 'color: white; font: 32px monospace';
+    word.textContent = 'abcdefghij';
+    const text = word.firstChild!;
+    const frame = rectOf(doc);
+    const scale = frame.width / doc.defaultView!.frameElement!.clientWidth;
+    const selection = doc.getSelection()!;
+    let highlights: ReturnType<typeof attachLoupeHighlights> = null;
+    for (const end of [6, 4]) {
+      const range = doc.createRange();
+      range.setStart(text, Math.min(5, end));
+      range.setEnd(text, Math.max(5, end));
+      const rect = range.getBoundingClientRect();
+      const x = end > 5 ? rect.right : rect.left;
+      const y = rect.top + rect.height / 2;
+      selection.removeAllRanges();
+      selection.addRange(range);
+      view.showLoupe?.(frame.left + x * scale, frame.top + y * scale, options);
+      highlights ??= attachLoupeHighlights(view, true);
+      await frames();
+      const lens = loupeOf(doc)!.getBoundingClientRect();
+      const points = [-5, 5].map((dx) => ({
+        x: frame.left + (lens.left + lens.width / 2) * scale + dx,
+        y: frame.top + (lens.top + lens.height / 2) * scale,
+      }));
+      const colors = await colorsAt(points);
+      const [inside, outside] = end > 5 ? colors : colors.reverse();
+      const [red, green, blue] = inside!;
+      expect(red).toBeGreaterThan(150);
+      expect(red).toBeLessThan(green!);
+      expect(green).toBeLessThan(blue!);
+      expect(outside).toEqual([255, 255, 255]);
+    }
+    highlights?.destroy();
+  });
+
   it.each([
     [{}, 0],
     [{ zoom: '2' }, 0],
