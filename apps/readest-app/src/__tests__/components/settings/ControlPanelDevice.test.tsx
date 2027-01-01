@@ -3,9 +3,13 @@ import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { render, cleanup, screen, fireEvent, waitFor, act, within } from '@testing-library/react';
 import { invoke } from '@tauri-apps/api/core';
 
-vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
+vi.mock('@tauri-apps/api/core', () => ({
+  invoke: vi.fn(),
+  addPluginListener: vi.fn().mockResolvedValue({ unregister: vi.fn() }),
+}));
 const platform = vi.hoisted(() => ({
   isWindowsApp: false,
+  isAndroidApp: false,
   isMobileApp: false,
   hasOrientationLock: false,
   systemDictionary: false,
@@ -77,9 +81,11 @@ vi.mock('@/helpers/settings', () => ({
 }));
 
 const lockScreenOrientation = vi.fn();
+const setHideRecentAppsSnapshotMock = vi.fn().mockResolvedValue(undefined);
 vi.mock('@/utils/bridge', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/utils/bridge')>()),
   lockScreenOrientation: (...args: unknown[]) => lockScreenOrientation(...args),
+  setHideRecentAppsSnapshot: (...args: unknown[]) => setHideRecentAppsSnapshotMock(...args),
 }));
 
 vi.mock('@/services/environment', () => ({
@@ -130,10 +136,12 @@ afterEach(() => {
   saveSysSettings.mockClear();
   saveViewSettings.mockClear();
   lockScreenOrientation.mockClear();
+  setHideRecentAppsSnapshotMock.mockClear();
   sysSettings['gamepadEnabled'] = true;
   view.bookEink = false;
   view.globalEink = false;
   platform.isWindowsApp = false;
+  platform.isAndroidApp = false;
   platform.isMobileApp = false;
   platform.hasOrientationLock = false;
   platform.systemDictionary = false;
@@ -442,6 +450,50 @@ describe('Settings > Behavior > Device > Open Links in App', () => {
     fireEvent.click(linksSwitch()!);
 
     expect(saveSysSettings).toHaveBeenCalledWith({}, 'openLinksInApp', true);
+  });
+});
+
+describe('Settings > Security > Android recent-apps snapshot privacy', () => {
+  const settingSwitch = () =>
+    document.querySelector<HTMLInputElement>(
+      '[data-setting-id="settings.control.hideRecentAppsSnapshot"] input',
+    )!;
+
+  beforeEach(() => {
+    sysSettings['hideRecentAppsSnapshot'] = false;
+  });
+
+  afterEach(() => {
+    delete sysSettings['hideRecentAppsSnapshot'];
+  });
+
+  it('is hidden outside Android', () => {
+    render(<ControlPanel bookKey='test' onRegisterReset={() => {}} />);
+
+    expect(screen.queryByText('Hide Snapshot in Recent Apps')).toBeNull();
+  });
+
+  it('persists the choice and updates the Android native policy', async () => {
+    platform.isAndroidApp = true;
+    render(<ControlPanel bookKey='test' onRegisterReset={() => {}} />);
+
+    expect(settingSwitch().checked).toBe(false);
+    fireEvent.click(settingSwitch());
+
+    expect(saveSysSettings).toHaveBeenCalledWith({}, 'hideRecentAppsSnapshot', true);
+    await waitFor(() => expect(setHideRecentAppsSnapshotMock).toHaveBeenCalledWith(true));
+  });
+
+  it('can turn the native protection back off', async () => {
+    platform.isAndroidApp = true;
+    sysSettings['hideRecentAppsSnapshot'] = true;
+    render(<ControlPanel bookKey='test' onRegisterReset={() => {}} />);
+
+    expect(settingSwitch().checked).toBe(true);
+    fireEvent.click(settingSwitch());
+
+    expect(saveSysSettings).toHaveBeenCalledWith({}, 'hideRecentAppsSnapshot', false);
+    await waitFor(() => expect(setHideRecentAppsSnapshotMock).toHaveBeenCalledWith(false));
   });
 });
 

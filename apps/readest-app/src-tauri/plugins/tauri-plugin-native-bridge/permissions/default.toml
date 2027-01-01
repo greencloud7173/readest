@@ -23,6 +23,7 @@ permissions = [
   "allow-get-screen-brightness",
   "allow-set-screen-brightness",
   "allow-set-screen-wake-lock",
+  "allow-set-hide-recent-apps-snapshot",
   "allow-has-ambient-light-sensor",
   "allow-start-ambient-light-updates",
   "allow-stop-ambient-light-updates",

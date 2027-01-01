@@ -243,6 +243,8 @@ describe('services/constants', () => {
       expect(DEFAULT_SYSTEM_SETTINGS.autoCheckUpdates).toBe(true);
       expect(DEFAULT_SYSTEM_SETTINGS.updateChannel).toBe('nightly');
       expect(typeof DEFAULT_SYSTEM_SETTINGS.screenWakeLock).toBe('boolean');
+      expect(typeof DEFAULT_SYSTEM_SETTINGS.hideRecentAppsSnapshot).toBe('boolean');
+      expect(DEFAULT_SYSTEM_SETTINGS.hideRecentAppsSnapshot).toBe(false);
       expect(typeof DEFAULT_SYSTEM_SETTINGS.autohideCursor).toBe('boolean');
       expect(typeof DEFAULT_SYSTEM_SETTINGS.openLastBooks).toBe('boolean');
       expect(typeof DEFAULT_SYSTEM_SETTINGS.autoImportBooksOnOpen).toBe('boolean');

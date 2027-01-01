@@ -11,7 +11,10 @@ import { useResetViewSettings } from '@/hooks/useResetSettings';
 import { useEinkMode } from '@/hooks/useEinkMode';
 import { getStyles } from '@/utils/style';
 import { getMaxInlineSize } from '@/utils/config';
-import { lockScreenOrientation } from '@/utils/bridge';
+import {
+  lockScreenOrientation,
+  setHideRecentAppsSnapshot as persistHideRecentAppsSnapshot,
+} from '@/utils/bridge';
 import { saveSysSettings, saveViewSettings } from '@/helpers/settings';
 import { ImageViewerGesture, PageTurnStyle } from '@/types/book';
 import { SettingsPanelPanelProp } from './SettingsDialog';
@@ -112,6 +115,9 @@ const ControlPanel: React.FC<SettingsPanelPanelProp> = ({ bookKey, onRegisterRes
   );
   const [screenOrientation, setScreenOrientation] = useState(viewSettings.screenOrientation);
   const [screenWakeLock, setScreenWakeLock] = useState(settings.screenWakeLock);
+  const [hideRecentAppsSnapshot, setHideRecentAppsSnapshot] = useState(
+    settings.hideRecentAppsSnapshot,
+  );
   const [ttsScreenWakeLock, setTtsScreenWakeLock] = useState(settings.ttsScreenWakeLock);
   const [openLinksInApp, setOpenLinksInApp] = useState(settings.openLinksInApp);
   const [autohideCursor, setAutohideCursor] = useState(settings.autohideCursor);
@@ -514,6 +520,17 @@ const ControlPanel: React.FC<SettingsPanelPanelProp> = ({ bookKey, onRegisterRes
     saveSysSettings(envConfig, 'screenWakeLock', screenWakeLock);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [screenWakeLock]);
+
+  useEffect(() => {
+    if (hideRecentAppsSnapshot === settings.hideRecentAppsSnapshot) return;
+    saveSysSettings(envConfig, 'hideRecentAppsSnapshot', hideRecentAppsSnapshot);
+    if (appService?.isAndroidApp) {
+      void persistHideRecentAppsSnapshot(hideRecentAppsSnapshot).catch((error) =>
+        console.warn('[settings] Failed to update recent-apps snapshot privacy:', error),
+      );
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hideRecentAppsSnapshot]);
 
   useEffect(() => {
     if (ttsScreenWakeLock === settings.ttsScreenWakeLock) return;
@@ -1084,6 +1101,17 @@ const ControlPanel: React.FC<SettingsPanelPanelProp> = ({ bookKey, onRegisterRes
           disabled={bookData?.book?.format !== 'EPUB'}
           onChange={() => setAllowScript(!allowScript)}
         />
+        {appService?.isAndroidApp && (
+          <SettingsSwitchRow
+            label={_('Hide Snapshot in Recent Apps')}
+            description={_(
+              "Hide Readest's preview when it is in the background. Screenshots remain available while using Readest.",
+            )}
+            checked={hideRecentAppsSnapshot}
+            onChange={() => setHideRecentAppsSnapshot(!hideRecentAppsSnapshot)}
+            data-setting-id='settings.control.hideRecentAppsSnapshot'
+          />
+        )}
       </BoxedList>
     </div>
   );
