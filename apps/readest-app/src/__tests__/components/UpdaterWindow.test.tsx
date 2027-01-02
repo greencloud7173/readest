@@ -132,6 +132,58 @@ afterEach(() => {
   cleanup();
 });
 
+describe('UpdaterContent — fixed Nightly notes', () => {
+  it('ignores other notes in the update prompt, even in a non-English locale', async () => {
+    mockLocale = 'zh-CN';
+    const version = '0.12.36-2027010205';
+    render(
+      <UpdaterContent
+        latestVersion={version}
+        nightlyUpdate={{
+          endpoint: 'https://example.com/latest.json',
+          version,
+          notes: 'Different notes from a cached manifest',
+          pubDate: '2027-01-01T21:00:00.000Z',
+          platformKey: 'darwin-aarch64',
+          url: 'https://example.com/readest.tar.gz',
+          signature: 'signature',
+        }}
+      />,
+    );
+    expect((await screen.findByRole('listitem')).textContent).toBe('Fork nightly build');
+    expect(screen.getByRole('button', { name: 'DOWNLOAD & INSTALL' })).toBeTruthy();
+    expect(window.fetch).not.toHaveBeenCalled();
+    expect(mockTranslate).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    '0.12.36-2027010215',
+    '0.12.37-2027010305',
+  ])('shows the same offline notice for installed Nightly %s', async (version) => {
+    render(<UpdaterContent checkUpdate={false} latestVersion={version} />);
+    expect((await screen.findByRole('listitem')).textContent).toBe('Fork nightly build');
+    expect(screen.getByText(version)).toBeTruthy();
+    expect(window.fetch).not.toHaveBeenCalled();
+  });
+
+  it('ignores a late response for a previously displayed base version', async () => {
+    let finish!: (response: Response) => void;
+    const pending = new Promise<Response>((resolve) => {
+      finish = resolve;
+    });
+    vi.mocked(window.fetch).mockReturnValueOnce(pending);
+    const { rerender } = render(<UpdaterContent checkUpdate={false} latestVersion='0.11.18' />);
+    expect(window.fetch).toHaveBeenCalledOnce();
+    rerender(<UpdaterContent checkUpdate={false} latestVersion='0.12.36-2027010205' />);
+    expect(await screen.findByText('Fork nightly build')).toBeTruthy();
+    await act(async () => {
+      finish({ json: async () => RELEASE_NOTES } as Response);
+    });
+    expect(screen.getByRole('listitem').textContent).toBe('Fork nightly build');
+    expect(window.fetch).toHaveBeenCalledOnce();
+  });
+});
+
 describe('UpdaterContent — auto-translated changelog', () => {
   it('contains a stable Android download failure and does not install a partial APK', async () => {
     mockOS = 'android';
@@ -154,7 +206,7 @@ describe('UpdaterContent — auto-translated changelog', () => {
     expect(installPackage).not.toHaveBeenCalled();
   });
 
-  // The manifest as release.yml publishes it after the per-ABI split, including
+  // The manifest as nightly.yml publishes it after the per-ABI split, including
   // the android-universal alias kept for pre-split clients.
   const SPLIT_MANIFEST = {
     version: '0.11.20',

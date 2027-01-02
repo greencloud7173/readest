@@ -1,5 +1,5 @@
 # Readest Lite for e-readers (beta): one download for jailbroken Kindles, one for Kobos, one for the
-# reMarkable Paper Pro and Paper Pro Move. nightly.yml and release.yml call this and publish the files;
+# reMarkable Paper Pro and Paper Pro Move. nightly.yml calls this and publishes the files;
 # run by hand, it builds a branch to try and leaves them as workflow artifacts.
 name: Build Readest Lite
 
@@ -77,10 +77,12 @@ jobs:
 
       - name: create .env.local file for Next.js
         run: |
-          echo "NEXT_PUBLIC_POSTHOG_KEY=${{ secrets.NEXT_PUBLIC_POSTHOG_KEY }}" >> apps/readest-app/.env.local
-          echo "NEXT_PUBLIC_POSTHOG_HOST=${{ secrets.NEXT_PUBLIC_POSTHOG_HOST }}" >> apps/readest-app/.env.local
-          echo "NEXT_PUBLIC_SUPABASE_URL=${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}" >> apps/readest-app/.env.local
-          echo "NEXT_PUBLIC_SUPABASE_ANON_KEY=${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY }}" >> apps/readest-app/.env.local
+          {
+            echo "NEXT_PUBLIC_POSTHOG_KEY=${{ secrets.NEXT_PUBLIC_POSTHOG_KEY }}"
+            echo "NEXT_PUBLIC_POSTHOG_HOST=${{ secrets.NEXT_PUBLIC_POSTHOG_HOST }}"
+            echo "NEXT_PUBLIC_SUPABASE_URL=${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}"
+            echo "NEXT_PUBLIC_SUPABASE_ANON_KEY=${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY }}"
+          } >> apps/readest-app/.env.local
 
       - name: fetch and patch the engine
         run: apps/readest-lite/scripts/vendor.sh

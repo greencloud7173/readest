@@ -4,7 +4,11 @@ import { invoke } from '@tauri-apps/api/core';
 import { useEnv } from '@/context/EnvContext';
 import { useTranslation } from '@/hooks/useTranslation';
 import { checkForAppUpdates, checkAppReleaseNotes } from '@/helpers/updater';
-import { CHECK_UPDATE_TIMEOUT_MS, UPDATE_ERROR_DISPLAY_MS } from '@/services/constants';
+import {
+  CHECK_UPDATE_TIMEOUT_MS,
+  FORK_GITHUB_URL,
+  UPDATE_ERROR_DISPLAY_MS,
+} from '@/services/constants';
 import { isTauriAppPlatform } from '@/services/environment';
 import { getAppIconSrc } from '@/utils/appIcon';
 import { parseWebViewInfo } from '@/utils/ua';
@@ -131,13 +135,17 @@ export const AboutWindow = () => {
     setUpdateStatus(null);
   };
 
-  const versionInfo = `${_('Version {{version}}', { version: getAppVersion() })} (${browserInfo})`;
+  const version = getAppVersion();
+  const versionInfo = `${_('Version {{version}}', { version })} (${browserInfo})`;
+  const sourceUrl = /^\d+\.\d+\.\d+-\d{10}$/.test(version)
+    ? `${FORK_GITHUB_URL}/tree/fork-nightly-${version}`
+    : FORK_GITHUB_URL;
 
   // Mobile users can't select the version string to paste it into a bug
   // report (#5285), so tapping the label copies it. The label itself stays
   // localized; the copied string is locale-neutral and names the app first.
   const handleCopyVersion = async () => {
-    const copied = await writeTextToClipboard(`Readest ${getAppVersion()} (${browserInfo})`);
+    const copied = await writeTextToClipboard(`Readest ${version} (${browserInfo})`);
     if (!copied) return;
     eventDispatcher.dispatch('toast', {
       type: 'info',
@@ -168,7 +176,8 @@ export const AboutWindow = () => {
               />
             </div>
             <div className='flex select-text flex-col items-center'>
-              <h2 className='mb-2 text-2xl font-bold'>Readest</h2>
+              <h2 className='mb-2 text-2xl font-bold'>Readest Fork</h2>
+              <p className='text-center text-sm'>{_('Unofficial Nightly by greencloud7173')}</p>
               <button
                 type='button'
                 title={_('Copy')}
@@ -208,8 +217,13 @@ export const AboutWindow = () => {
             className='flex flex-1 flex-col items-center justify-start gap-2 px-4 text-center'
             dir='ltr'
           >
-            <p className='text-neutral-content text-sm'>
-              © {new Date().getFullYear()} Bilingify LLC. All rights reserved.
+            <p className='text-neutral-content text-xs'>
+              {_('Upstream Readest and its contributors retain their copyrights.')}
+              <br />© {new Date().getFullYear()} Bilingify LLC. All rights reserved.
+              <br />
+              {_(
+                'Original fork modifications © 2026–2027 greencloud7173. No upstream affiliation.',
+              )}
             </p>
 
             <p className='text-neutral-content text-xs'>
@@ -220,18 +234,22 @@ export const AboutWindow = () => {
               >
                 GNU Affero General Public License v3.0
               </Link>
-              . You are free to use, modify, and distribute this software under the terms of the
-              AGPL v3 license. Please see the license for more details.
+              . {_('You may modify and redistribute it under this license. No warranty.')}
             </p>
             <p className='text-neutral-content text-xs'>
-              Source code is available at{' '}
-              <Link href='https://github.com/readest/readest' className='text-blue-500 underline'>
-                GitHub
+              <Link href={sourceUrl} className='text-blue-500 underline'>
+                {_('Source code')}
               </Link>
-              .
+              {' · '}
+              <Link href={`${sourceUrl}#license`} className='text-blue-500 underline'>
+                {_('Third-party notices')}
+              </Link>
             </p>
 
-            <LegalLinks />
+            <div>
+              <p className='text-neutral-content text-xs'>{_('Upstream service policies')}</p>
+              <LegalLinks />
+            </div>
           </div>
           <SupportLinks />
         </div>

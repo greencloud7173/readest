@@ -375,7 +375,7 @@ CrossPoint.registerPlugin(async (container, api) => {
 
   // Updates come from Readest releases, like the KOReader plugin's: latest.json
   // names the version, and each release carries the plugin zip.
-  const RELEASES = 'https://download.readest.com/releases';
+  const RELEASES = 'https://github.com/greencloud7173/readest/releases';
   // Firmware older than api.dir loads a plugin from /.crosspoint/plugins
   // before the other roots, so an update written there is the one it runs.
   const DIR = api.dir ?? `/.crosspoint/plugins/${api.name}`;
@@ -406,7 +406,7 @@ CrossPoint.registerPlugin(async (container, api) => {
     checkButton.disabled = true;
     updateStatus('Checking for update…');
     try {
-      const res = await api.relay('GET', `${RELEASES}/latest.json`, {}, '');
+      const res = await api.relay('GET', `${RELEASES}/latest/download/latest.json`, {}, '');
       latest = res.status === 200 ? JSON.parse(res.body).version : '';
       if (!latest) throw new Error(`HTTP ${res.status}`);
       const available = latest.localeCompare(version, 'en', { numeric: true }) > 0;
@@ -429,7 +429,7 @@ CrossPoint.registerPlugin(async (container, api) => {
     const zipPath = `${DIR}/update.zip`;
     try {
       const res = await api.fetchToSd(
-        `${RELEASES}/v${latest}/Readest-${latest}.crosspoint-plugin.zip`,
+        `${RELEASES}/download/fork-nightly-${latest}/Readest-${latest}.crosspoint-plugin.zip`,
         zipPath,
         {},
       );

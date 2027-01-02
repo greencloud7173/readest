@@ -5,12 +5,9 @@ on:
   push:
     branches:
       - main
-  release:
-    types:
-      - published
 
 concurrency:
-  group: publish-docker-image-${{ github.event.release.tag_name || github.ref }}
+  group: publish-docker-image-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -136,9 +133,6 @@ jobs:
           tags: |
             type=raw,value=main,enable={{is_default_branch}}
             type=raw,value=latest,enable={{is_default_branch}}
-            type=raw,value=latest,enable=${{ github.event_name == 'release' }}
-            type=semver,pattern={{version}},enable=${{ github.event_name == 'release' }}
-            type=semver,pattern={{major}}.{{minor}},enable=${{ github.event_name == 'release' }}
             type=sha,prefix=sha-
 
       - name: Extract image metadata (GHCR + Docker Hub)
@@ -152,9 +146,6 @@ jobs:
           tags: |
             type=raw,value=main,enable={{is_default_branch}}
             type=raw,value=latest,enable={{is_default_branch}}
-            type=raw,value=latest,enable=${{ github.event_name == 'release' }}
-            type=semver,pattern={{version}},enable=${{ github.event_name == 'release' }}
-            type=semver,pattern={{major}}.{{minor}},enable=${{ github.event_name == 'release' }}
             type=sha,prefix=sha-
 
       - name: Create manifest list and push (GHCR only)

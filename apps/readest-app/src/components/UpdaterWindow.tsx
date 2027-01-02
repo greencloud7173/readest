@@ -15,7 +15,8 @@ import { useTranslator } from '@/hooks/useTranslator';
 import { useTranslation } from '@/hooks/useTranslation';
 import { useSearchParams } from 'next/navigation';
 import { getAppIconSrc } from '@/utils/appIcon';
-import { getAppVersion } from '@/utils/version';
+import { getAppVersion, parseUpdateVersion } from '@/utils/version';
+import nightlyNotes from '../../nightly-notes.json';
 import { tauriDownload } from '@/utils/transfer';
 import { installPackage, verifyUpdateSignature, installNightlyUpdate } from '@/utils/bridge';
 import { join } from '@tauri-apps/api/path';
@@ -424,6 +425,7 @@ export const UpdaterContent = ({
   }, [latestVersion, lastVersion, checkUpdate]);
 
   useEffect(() => {
+    let cancelled = false;
     const fetchChangelogs = async (fromVersion: string): Promise<Changelog[]> => {
       try {
         const fetch = isTauriAppPlatform() ? tauriFetch : window.fetch;
@@ -453,7 +455,15 @@ export const UpdaterContent = ({
     };
     const updateChangelogs = async (update: GenericUpdate) => {
       setNewVersion(update.version);
+      // The same literal notice applies to available and already installed Nightlies.
+      // Never replace it with the base release's notes or a translation.
+      if (parseUpdateVersion(update.version)?.isNightly) {
+        setChangelogs([{ version: update.version, date: '', notes: [nightlyNotes.notes] }]);
+        setLastShownReleaseNotesVersion(update.version);
+        return;
+      }
       let changelogs = await fetchChangelogs(oldVersion || currentVersion);
+      if (cancelled) return;
       if (changelogs.length === 0 && update.date && update.body) {
         changelogs = [
           {
@@ -475,12 +485,16 @@ export const UpdaterContent = ({
         }
       }
 
+      if (cancelled) return;
       setChangelogs(changelogs);
       setLastShownReleaseNotesVersion(newVersion);
     };
     if (update) {
       updateChangelogs(update);
     }
+    return () => {
+      cancelled = true;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [update]);
 
@@ -639,18 +653,7 @@ export const UpdaterContent = ({
 
                 {changelogs.length > 0 && semver.gt(changelogs[0]!.version, currentVersion) ? (
                   <div className='flex gap-2'>
-                    {(appService?.isIOSApp || appService?.isMacOSApp) && (
-                      <Link
-                        href='https://apps.apple.com/app/id6738622779'
-                        target='_blank'
-                        rel='noopener noreferrer'
-                        className='btn btn-primary btn-sm'
-                      >
-                        {_('Check Update')}
-                      </Link>
-                    )}
-
-                    {appService?.isAndroidApp && (
+                    {!appService?.isIOSApp && (
                       <Link
                         href={READEST_RELEASES_URL}
                         target='_blank'
@@ -687,7 +690,8 @@ export const UpdaterContent = ({
               changelogs.map((entry: Changelog) => (
                 <div key={entry.version} className='mb-4'>
                   <h4 className='mb-2 font-bold'>
-                    {entry.version} ({entry.date})
+                    {entry.version}
+                    {entry.date && ` (${entry.date})`}
                   </h4>
                   <ul className='list-disc space-y-1 ps-6 text-sm'>
                     {(showOriginal ? entry.notes : (entry.translatedNotes ?? entry.notes)).map(

@@ -1,6 +1,6 @@
 NAME = Readest
 # The app's package.json is the single source of truth for the version, the
-# same one release.yml reads. `version` stamps it into __init__.py, which is
+# same one nightly.yml reads. `version` stamps it into __init__.py, which is
 # what calibre shows in Preferences > Plugins.
 VERSION = $(shell python3 -c "from sync_version import app_version; \
 	print('.'.join(str(p) for p in app_version()))")

@@ -34,7 +34,7 @@ To get started with Readest, follow these steps to clone and build the project.
 ### 1. Clone the Repository
 
 ```bash
-git clone https://github.com/readest/readest.git
+git clone https://github.com/greencloud7173/readest.git
 cd readest
 ```
 
@@ -127,8 +127,7 @@ pnpm tauri android build
 pnpm tauri ios build
 ```
 
-Please refer to our release script if you experience any issues:
-https://github.com/readest/readest/blob/main/.github/workflows/release.yml
+See the [fork Nightly workflow](.github/workflows/nightly.yml) for the published targets and build steps.
 
 
 ### 7. More information

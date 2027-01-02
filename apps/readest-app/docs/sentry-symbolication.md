@@ -9,7 +9,7 @@ real file:line stacks, Sentry needs the browser **source maps** and the native
 
 Create an **org auth token** in Sentry (Settings -> Auth Tokens, scope
 `project:releases` + `org:read`) for org `readest`, then add it as the GitHub
-Actions secret **`SENTRY_AUTH_TOKEN`** (used by `release.yml` and `nightly.yml`).
+Actions secret **`SENTRY_AUTH_TOKEN`** (used by `nightly.yml`).
 `SENTRY_ORG` (`readest`) and `SENTRY_PROJECT` (`readest`) are written alongside
 `SENTRY_DSN` into the build's `.env.local`.
 

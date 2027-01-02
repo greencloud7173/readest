@@ -375,6 +375,22 @@ describe('updater', () => {
 
   // ── checkAppReleaseNotes ───────────────────────────────────────
   describe('checkAppReleaseNotes', () => {
+    test.each([true, false])('opens Nightly notes offline (automatic: %s)', async (auto) => {
+      mockIsTauriAppPlatform = true;
+      mockAppVersion = '0.12.36-2027010205';
+      const previous = auto ? '0.12.36-2027010115' : mockAppVersion;
+      setLastShownReleaseNotesVersion(previous);
+
+      expect(await checkAppReleaseNotes(auto)).toBe(true);
+      expect(mockTauriFetch).not.toHaveBeenCalled();
+      expect(mockSetUpdaterWindowVisible).toHaveBeenCalledWith(
+        true,
+        mockAppVersion,
+        previous,
+        false,
+      );
+    });
+
     test('shows release notes when current version is newer than last shown', async () => {
       mockAppVersion = '2.0.0';
       setLastShownReleaseNotesVersion('1.0.0');

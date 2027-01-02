@@ -7,7 +7,7 @@ import { ScrollBarStyle } from '@tauri-apps/api/window';
 import { TranslationFunc } from '@/hooks/useTranslation';
 import { setUpdaterWindowVisible } from '@/components/UpdaterWindow';
 import { isTauriAppPlatform } from '@/services/environment';
-import { getAppVersion, isUpdateNewer } from '@/utils/version';
+import { getAppVersion, isUpdateNewer, parseUpdateVersion } from '@/utils/version';
 import {
   CHECK_UPDATE_INTERVAL_SEC,
   READEST_CHANGELOG_FILE,
@@ -233,6 +233,11 @@ export const checkAppReleaseNotes = async (isAutoCheck = true) => {
   const currentVersion = getAppVersion();
   const lastShownVersion = getLastShownReleaseNotesVersion();
   if ((lastShownVersion && semver.gt(currentVersion, lastShownVersion)) || !isAutoCheck) {
+    if (parseUpdateVersion(currentVersion)?.isNightly) {
+      // The Nightly notice ships with the app and is available offline.
+      setUpdaterWindowVisible(true, currentVersion, lastShownVersion, false);
+      return true;
+    }
     try {
       const fetchFunc = isTauriAppPlatform() ? fetch : window.fetch;
       const res = await fetchFunc(READEST_CHANGELOG_FILE);

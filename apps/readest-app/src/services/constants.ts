@@ -1074,8 +1074,6 @@ export const CJK_FONTS_PATTENS = new RegExp(
 
 export const BOOK_IDS_SEPARATOR = '+';
 
-export const DOWNLOAD_READEST_URL = 'https://readest.com?utm_source=readest_web';
-
 export const READEST_WEB_BASE_URL = 'https://web.readest.com';
 export const READEST_NODE_BASE_URL = 'https://node.readest.com';
 
@@ -1100,17 +1098,18 @@ export const SHARE_TOKEN_LENGTH = 22;
 export const SHARE_PRESIGN_TTL_SECONDS = 300;
 export const SHARE_CFI_MAX_LENGTH = 512;
 
-const FORK_GITHUB_URL = 'https://github.com/greencloud7173/readest';
+export const FORK_GITHUB_URL = 'https://github.com/greencloud7173/readest';
 const FORK_RELEASES_LATEST_DOWNLOAD_URL = `${FORK_GITHUB_URL}/releases/latest/download`;
 
 export const READEST_RELEASES_URL = `${FORK_GITHUB_URL}/releases`;
+export const DOWNLOAD_READEST_URL = READEST_RELEASES_URL;
 
 export const READEST_UPDATER_FILE = `${FORK_RELEASES_LATEST_DOWNLOAD_URL}/latest.json`;
 
 export const READEST_CHANGELOG_FILE =
   'https://raw.githubusercontent.com/greencloud7173/readest/main/apps/readest-app/release-notes.json';
 
-// Fork nightly releases are published with `--latest`, so this single manifest
+// Fork nightlies are published as the latest GitHub Release, so this single manifest
 // is the authoritative update channel for every installation.
 export const READEST_NIGHTLY_UPDATER_FILE = READEST_UPDATER_FILE;
 

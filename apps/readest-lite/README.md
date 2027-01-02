@@ -16,7 +16,7 @@ nearly all of it QuickJS running Readest's startup JS. Performance work comes ne
 
 ## Download (beta)
 
-Nightly builds, and releases after 0.12.26, come with Readest for three kinds of e-readers:
+This unofficial fork builds Nightly packages for three kinds of e-readers:
 
 - **Kindle**, jailbroken and with KUAL: unpack `Readest_<version>_beta-kindle.zip` onto the Kindle's
   USB drive, which adds `extensions/readest` there. Then open Readest in KUAL.
@@ -32,16 +32,16 @@ Nightly builds, and releases after 0.12.26, come with Readest for three kinds of
   ```
 
 It updates itself, as Readest does elsewhere: it looks for a newer version when it starts and at Check
-Update in About Readest, and starts again once that is installed. Turn on Nightly Builds in the settings to
-get those. On a Kobo, turn on Wi-Fi before you open Readest. The first builds can't update themselves: close
+Update in About Readest, and starts again once that is installed. Nightly is the only channel.
+On a Kobo, turn on Wi-Fi before you open Readest. The first builds can't update themselves: close
 Readest and install a newer one the same way as above. The library and the settings stay.
 
 The very first one was called Readest Lite. On a Kindle its library and settings move over at the first
 start, and the old app stays in KUAL until `extensions/readest-lite` is deleted. On a reMarkable nothing
 moves: the old app, or timj91's port, stays beside Readest with a library of its own.
 
-A nightly's files are in `https://download.readest.com/nightly/<version>/`, and
-[latest.json](https://download.readest.com/nightly/latest.json) there names the newest version.
+Download [fork Nightlies](https://github.com/greencloud7173/readest/releases).
+The fork's [latest.json](https://github.com/greencloud7173/readest/releases/latest/download/latest.json) names the newest version.
 [Below](#on-a-kindle) is what each device needs and where Readest keeps its files.
 
 ## Layout

@@ -45,6 +45,7 @@ vi.mock('@/helpers/updater', () => ({
 }));
 
 vi.mock('@/services/constants', () => ({
+  FORK_GITHUB_URL: 'https://github.com/greencloud7173/readest',
   CHECK_UPDATE_TIMEOUT_MS: 15_000,
   UPDATE_ERROR_DISPLAY_MS: 5_000,
 }));
@@ -62,7 +63,7 @@ vi.mock('@tauri-apps/api/core', () => ({
 }));
 
 vi.mock('@/utils/version', () => ({
-  getAppVersion: () => '0.11.20',
+  getAppVersion: vi.fn(() => '0.11.20'),
 }));
 
 vi.mock('@/utils/clipboard', () => ({
@@ -96,6 +97,7 @@ vi.mock('@/components/Dialog', () => ({
 }));
 
 import { AboutWindow, setAboutDialogVisible } from '@/components/AboutWindow';
+import { getAppVersion } from '@/utils/version';
 
 const openDialog = async () => {
   render(
@@ -118,6 +120,29 @@ describe('AboutWindow version label', () => {
 
   afterEach(() => {
     cleanup();
+  });
+
+  it('identifies the fork and offers its source alongside the upstream notice', async () => {
+    await openDialog();
+    expect(screen.getByText(/Unofficial.*greencloud7173/)).toBeTruthy();
+    expect(screen.getByText(/Bilingify LLC.*All rights reserved/)).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Source code' }).getAttribute('href')).toBe(
+      'https://github.com/greencloud7173/readest',
+    );
+  });
+
+  it('links a Nightly to its exact source tag and notices', async () => {
+    vi.mocked(getAppVersion).mockReturnValue('0.11.20-2027010205');
+    try {
+      await openDialog();
+      const url = 'https://github.com/greencloud7173/readest/tree/fork-nightly-0.11.20-2027010205';
+      expect(screen.getByRole('link', { name: 'Source code' }).getAttribute('href')).toBe(url);
+      expect(screen.getByRole('link', { name: 'Third-party notices' }).getAttribute('href')).toBe(
+        `${url}#license`,
+      );
+    } finally {
+      vi.mocked(getAppVersion).mockReset();
+    }
   });
 
   it('copies the version and webview info when clicked', async () => {

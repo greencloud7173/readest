@@ -28,7 +28,7 @@ for [CrossPoint](https://github.com/crosspoint-reader/crosspoint-reader) e-reade
 ## Install
 
 Download `Readest-<version>.crosspoint-plugin.zip` from the
-[latest Readest release](https://github.com/readest/readest/releases/latest)
+[fork Nightly assets](https://github.com/greencloud7173/readest/releases/latest) when available
 and unzip it. Copy the `readest/` folder to the SD card as
 `/.crosspoint/plugins/readest/` (or `/plugins/readest/`), then restart the
 reader.

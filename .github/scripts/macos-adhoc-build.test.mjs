@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
-const workflows = ['nightly.yml', 'release.yml'];
+const workflows = ['nightly.yml'];
 
 for (const workflow of workflows) {
   test(`${workflow} builds a launchable macOS ad-hoc bundle`, () => {

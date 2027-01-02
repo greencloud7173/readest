@@ -44,7 +44,7 @@ const KEY = { access_token: 'device-key', token_type: 'bearer', id: 'new-key-id'
 // Readest releases, as the release job publishes them: latest.json names the
 // version and each release carries the plugin zip, which holds the readest/
 // folder that goes on the SD card.
-const RELEASES = 'https://download.readest.com/releases';
+const RELEASES = 'https://github.com/greencloud7173/readest/releases';
 const ZIP_BYTES = new Uint8Array([0x50, 0x4b, 0x03, 0x04]);
 const RELEASE_ZIP: Record<string, string | null> = {
   'readest/': null,
@@ -471,7 +471,9 @@ describe('Readest CrossPoint plugin', () => {
     const latest = (version: string) =>
       api.relay.mockImplementation(async (method: string, url: string) => {
         log.push(`${method} ${url}`);
-        return url === `${RELEASES}/latest.json` ? json(200, { version }) : json(404, {});
+        return url === `${RELEASES}/latest/download/latest.json`
+          ? json(200, { version })
+          : json(404, {});
       });
     const updateText = () => container.querySelector('[data-update]')?.textContent ?? '';
     const checkForUpdate = async (result: string) => {
@@ -496,7 +498,7 @@ describe('Readest CrossPoint plugin', () => {
         expect(updateText()).toBe('Updated to v0.12.11. Reload this page to use it.'),
       );
       expect(log).toEqual([
-        `fetch ${RELEASES}/v0.12.11/Readest-0.12.11.crosspoint-plugin.zip -> /plugins/readest/update.zip`,
+        `fetch ${RELEASES}/download/fork-nightly-0.12.11/Readest-0.12.11.crosspoint-plugin.zip -> /plugins/readest/update.zip`,
         'write /plugins/readest/plugin.js',
         'write /plugins/readest/device.json',
         'write /plugins/readest/README.md',
@@ -520,6 +522,16 @@ describe('Readest CrossPoint plugin', () => {
       installedVersion = JSON.parse(read('manifest.json')).version;
       await mount();
       await checkForUpdate(`A new version is available: v0.12.11 (current: v${installedVersion}).`);
+      expect(shown(field('update'))).toBe(true);
+    });
+
+    it('uses the Beijing hour when two builds share a base version', async () => {
+      installedVersion = '0.12.36-2027010205';
+      latest('0.12.36-2027010210');
+      await mount();
+      await checkForUpdate(
+        'A new version is available: v0.12.36-2027010210 (current: v0.12.36-2027010205).',
+      );
       expect(shown(field('update'))).toBe(true);
     });
 
@@ -547,7 +559,7 @@ describe('Readest CrossPoint plugin', () => {
       field('update').click();
       await vi.waitFor(() => expect(updateText()).toBe('Failed to install update: HTTP 404'));
       expect(api.fetchToSd).toHaveBeenCalledWith(
-        `${RELEASES}/v0.12.11/Readest-0.12.11.crosspoint-plugin.zip`,
+        `${RELEASES}/download/fork-nightly-0.12.11/Readest-0.12.11.crosspoint-plugin.zip`,
         '/.crosspoint/plugins/readest/update.zip',
         {},
       );

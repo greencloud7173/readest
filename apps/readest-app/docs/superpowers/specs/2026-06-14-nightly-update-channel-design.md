@@ -1,5 +1,7 @@
 # Nightly Update Channel — Design
 
+> Historical upstream design. This fork uses [GitHub Releases](../../../../../README.md#downloads) exclusively.
+
 Date: 2026-06-14
 Status: Approved (post dual-voice review; ready for implementation plan)
 
@@ -214,7 +216,7 @@ produced exactly as in `release.yml`.
 ```
 // src/services/constants.ts
 export const READEST_NIGHTLY_UPDATER_FILE =
-  'https://download.readest.com/nightly/latest.json';
+  'https://example.invalid/nightly/latest.json';
 ```
 
 ## 7. Files touched

@@ -12,7 +12,7 @@ class PluginVersionTest(unittest.TestCase):
     def test_committed_version_matches_the_app(self):
         # The zip ships PLUGIN_VERSION as a literal, so a stale value means
         # every local build installs into calibre under the wrong version.
-        # release.yml stamps releases from this same package.json.
+        # nightly.yml reads the base version from this same package.json.
         self.assertEqual(plugin_version(), app_version())
 
     def test_app_version_is_a_three_part_tuple(self):

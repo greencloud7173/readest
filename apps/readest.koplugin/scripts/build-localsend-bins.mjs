@@ -2,7 +2,7 @@
 /**
  * Build the LocalSend native helper binaries for the KOReader plugin into
  * apps/readest.koplugin/bin/ (gitignored; the release workflow builds them
- * before zipping, see .github/workflows/release.yml).
+ * before zipping, see .github/workflows/nightly.yml).
  *
  * These are STATIC MUSL binaries (armv7/arm64) with zero glibc dependency,
  * so there is no glibc floor to pin and no softfp/hardfloat split: one

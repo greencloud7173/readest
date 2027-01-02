@@ -906,8 +906,8 @@ describe('services/constants', () => {
       expect(BOOK_IDS_SEPARATOR.length).toBe(1);
     });
 
-    it('DOWNLOAD_READEST_URL is a valid URL', () => {
-      expect(DOWNLOAD_READEST_URL).toMatch(/^https:\/\//);
+    it('offers the same fork releases for manual downloads and updates', () => {
+      expect(DOWNLOAD_READEST_URL).toBe(READEST_RELEASES_URL);
     });
 
     it('READEST_WEB_BASE_URL is a valid URL', () => {

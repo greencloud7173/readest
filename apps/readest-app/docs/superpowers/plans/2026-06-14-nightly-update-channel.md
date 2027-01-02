@@ -1,5 +1,8 @@
 # Nightly Update Channel Implementation Plan
 
+> Historical upstream plan. Its R2 examples do not apply to this fork. See the
+> [fork Nightly workflow](../../../../../.github/workflows/nightly.yml) for the current release process.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Add an opt-in nightly update channel (Android/Windows/macOS/Linux) with a daily R2-published build and an in-app updater whose check is isolated from Tauri's built-in updater.
@@ -294,7 +297,7 @@ In `src/services/constants.ts`, in `DEFAULT_SYSTEM_SETTINGS`, immediately after 
 In `src/services/constants.ts`, after the existing `READEST_UPDATER_FILE` / `READEST_CHANGELOG_FILE` block (~line 798), add:
 
 ```typescript
-export const READEST_NIGHTLY_UPDATER_FILE = 'https://download.readest.com/nightly/latest.json';
+export const READEST_NIGHTLY_UPDATER_FILE = 'https://example.invalid/nightly/latest.json';
 
 // Public (verification) key, identical to src-tauri/tauri.conf.json `updater.pubkey`.
 // Used to verify nightly artifacts in the custom install flows (portable /
@@ -1311,8 +1314,8 @@ jobs:
           # into $dest, then build a JSON fragment of {platforms{key:{url,signature}}}
           # for the keys this leg produced. (Implementer: glob the produced bundle
           # paths under apps/readest-app/src-tauri/target/**/bundle/ and the android
-          # apks; compute the download.readest.com URLs as
-          # https://download.readest.com/nightly/${version}/<filename>.)
+          # apks; compute the example URLs as
+          # https://example.invalid/nightly/${version}/<filename>.)
           # ... assemble $dest/frag/${{ matrix.config.release }}-${{ matrix.config.arch }}.json ...
           rclone copy "$dest" "$base/" --exclude "frag/**"
           rclone copy "$dest/frag" "$base/manifest-fragments/"
@@ -1363,7 +1366,7 @@ jobs:
         run: echo "::error::Nightly assemble failed — manifest not promoted."
 ```
 
-Note: the per-leg "collect artifacts + build fragment" shell is intentionally sketched — during implementation, glob the exact bundle output paths (`apps/readest-app/src-tauri/target/${rust_target}/release/bundle/...` for macnsis/appimage, `target/.../*.app.tar.gz` for the macOS updater bundle) and the Android `.apk`/`.sig`, then emit a fragment JSON keyed by the Tauri platform keys (`darwin-aarch64`, `windows-x86_64`, `linux-x86_64-appimage`, `android-arm64`, …) whose `signature` is the `.sig` contents and `url` is `https://download.readest.com/nightly/${version}/<filename>`. Cross-check the produced filenames against `release.yml` and `UpdaterWindow.tsx`'s expected keys.
+Note: the per-leg "collect artifacts + build fragment" shell is intentionally sketched — during implementation, glob the exact bundle output paths (`apps/readest-app/src-tauri/target/${rust_target}/release/bundle/...` for macnsis/appimage, `target/.../*.app.tar.gz` for the macOS updater bundle) and the Android `.apk`/`.sig`, then emit a fragment JSON keyed by the Tauri platform keys (`darwin-aarch64`, `windows-x86_64`, `linux-x86_64-appimage`, `android-arm64`, …) whose `signature` is the `.sig` contents and `url` is `https://example.invalid/nightly/${version}/<filename>`. Cross-check the produced filenames against `release.yml` and `UpdaterWindow.tsx`'s expected keys.
 
 - [ ] **Step 2: Validate workflow syntax**
 

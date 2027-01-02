@@ -7,7 +7,7 @@ The plugin is installed into calibre as a standalone zip, so its version has
 to be a literal in `__init__.py` rather than something read at runtime. That
 literal drifts the moment the app is bumped, and a drifted value is what
 calibre then shows in Preferences > Plugins. `make zip` runs this first, and
-release.yml stamps releases from the same package.json.
+nightly.yml reads the base version from the same package.json.
 
 Build-time only: not part of FILES, so it never ships inside the zip.
 """

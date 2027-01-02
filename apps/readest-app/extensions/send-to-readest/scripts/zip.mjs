@@ -4,8 +4,7 @@
  *
  * Invoked by `pnpm zip`, which builds first so the archive is never stale.
  * The zip root holds `manifest.json` directly — the layout the Web Store
- * dashboard expects — and drops the `.LICENSE.txt` banners webpack emits
- * plus macOS `.DS_Store` noise.
+ * dashboard expects — and includes the `.LICENSE.txt` notices webpack emits.
  *
  * Requires the `zip` CLI (present on macOS / Linux). This is a maintainer
  * packaging step, not part of the CI build.
@@ -30,7 +29,7 @@ if (existsSync(out)) rmSync(out);
 
 // Zip the *contents* of dist/ (cwd: DIST) so manifest.json lands at the
 // archive root rather than under a `dist/` prefix.
-execFileSync('zip', ['-rq', out, '.', '-x', '*.DS_Store', '*.LICENSE.txt'], {
+execFileSync('zip', ['-rq', out, '.', '-x', '*.DS_Store'], {
   cwd: DIST,
   stdio: 'inherit',
 });

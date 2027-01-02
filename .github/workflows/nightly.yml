@@ -1,16 +1,8 @@
-# Nightly builds. Mirrors the build matrix and build/signing steps of
-# release.yml — keep cert/NDK/toolchain bumps, secret names, and the
-# Linux CEF + portable-Windows steps in sync between the two.
-#
-# Differences from release.yml: this workflow (1) stamps a nightly version
-# `<base>-<YYYYMMDDHH>` (Asia/Shanghai), (2) uploads every platform as an
-# Actions artifact and publishes a GitHub Release, and (3) conditionally mirrors
-# to Cloudflare R2 when repository variable ENABLE_R2 is true.
 name: Nightly Readest
 
 on:
   schedule:
-    - cron: '30 7 * * *' # 07:30 UTC = 15:30 GMT+8
+    - cron: '30 21 * * *' # 21:30 UTC = 05:30 next day in Asia/Shanghai
   workflow_dispatch:
 
 permissions:
@@ -20,6 +12,7 @@ permissions:
 # newer one (no cancel — let an in-flight build finish rather than drop artifacts).
 concurrency:
   group: nightly-readest
+  queue: max
   cancel-in-progress: false
 
 jobs:
@@ -30,15 +23,18 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: main
           persist-credentials: false
       - id: v
         run: |
+          [[ "$GITHUB_REF" == refs/heads/main ]] || { echo "::error::Dispatch Nightly from main"; exit 1; }
           BASE=$(node -p "require('./apps/readest-app/package.json').version")
           STAMP=$(TZ=Asia/Shanghai date +%Y%m%d%H)
+          [[ "$BASE" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           echo "nightly_version=${BASE}-${STAMP}" >> "$GITHUB_OUTPUT"
 
   build:
+    # Keep this name in sync with retry-nightly-macos.yml.
+    name: build (${{ matrix.config.os }}, ${{ matrix.config.release }}, ${{ matrix.config.arch }})
     needs: compute-version
     permissions:
       contents: read
@@ -96,12 +92,11 @@ jobs:
 
     runs-on: ${{ matrix.config.os }}
     # Backstop only — must stay ABOVE setup time + the per-step timeouts below,
-    # because a job-level timeout reports `cancelled` and skips assemble-manifest.
+    # because a job-level timeout reports `cancelled`.
     timeout-minutes: ${{ matrix.config.release == 'android' && 110 || 90 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: main
           persist-credentials: false
 
       - name: initialize git submodules
@@ -217,48 +212,25 @@ jobs:
             }' "$conf" > "$conf.tmp" && mv "$conf.tmp" "$conf"
 
       - name: create .env.local file for Next.js
+        shell: bash
         run: |
-          echo "NEXT_PUBLIC_POSTHOG_KEY=${{ secrets.NEXT_PUBLIC_POSTHOG_KEY }}" >> .env.local
-          echo "NEXT_PUBLIC_POSTHOG_HOST=${{ secrets.NEXT_PUBLIC_POSTHOG_HOST }}" >> .env.local
-          echo "NEXT_PUBLIC_SUPABASE_URL=${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}" >> .env.local
-          echo "NEXT_PUBLIC_SUPABASE_ANON_KEY=${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY }}" >> .env.local
-          echo "NEXT_PUBLIC_APP_PLATFORM=tauri" >> .env.local
-          echo "SENTRY_DSN=${{ secrets.SENTRY_DSN }}" >> .env.local
-          echo "SENTRY_AUTH_TOKEN=${{ secrets.SENTRY_AUTH_TOKEN }}" >> .env.local
-          echo "SENTRY_ORG=readest" >> .env.local
-          echo "SENTRY_PROJECT=readest" >> .env.local
+          {
+            echo "NEXT_PUBLIC_POSTHOG_KEY=${{ secrets.NEXT_PUBLIC_POSTHOG_KEY }}"
+            echo "NEXT_PUBLIC_POSTHOG_HOST=${{ secrets.NEXT_PUBLIC_POSTHOG_HOST }}"
+            echo "NEXT_PUBLIC_SUPABASE_URL=${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}"
+            echo "NEXT_PUBLIC_SUPABASE_ANON_KEY=${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY }}"
+            echo "NEXT_PUBLIC_APP_PLATFORM=tauri"
+            echo "SENTRY_DSN=${{ secrets.SENTRY_DSN }}"
+            echo "SENTRY_AUTH_TOKEN=${{ secrets.SENTRY_AUTH_TOKEN }}"
+            echo "SENTRY_ORG=readest"
+            echo "SENTRY_PROJECT=readest"
+          } >> .env.local
           cp .env.local apps/readest-app/.env.local
-
-      - name: install rclone
-        if: ${{ vars.ENABLE_R2 == 'true' }}
-        shell: bash
-        run: |
-          if [ "$RUNNER_OS" = "Linux" ]; then
-            sudo apt-get update && sudo apt-get install -y rclone
-          elif [ "$RUNNER_OS" = "macOS" ]; then
-            brew install rclone
-          else
-            choco install rclone --version=1.75.0 --require-checksums -y
-          fi
-
-      - name: configure rclone
-        if: ${{ vars.ENABLE_R2 == 'true' }}
-        shell: bash
-        run: |
-          mkdir -p ~/.config/rclone
-          cat > ~/.config/rclone/rclone.conf <<EOF
-          [r2]
-          type = s3
-          provider = Cloudflare
-          access_key_id = ${{ secrets.RELEASE_R2_ACCESS_KEY_ID }}
-          secret_access_key = ${{ secrets.RELEASE_R2_SECRET_ACCESS_KEY }}
-          endpoint = https://${{ secrets.RELEASE_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
-          EOF
 
       # ──────────────────────────── ANDROID ────────────────────────────
       # `pnpm tauri android init` + `git checkout .` reverts tracked files
       # (including package.json), so the nightly version MUST be patched AFTER
-      # the checkout. Mirrors release.yml's android build/signing steps.
+      # the checkout.
       - name: build and sign Android apk
         if: matrix.config.release == 'android'
         shell: bash
@@ -284,13 +256,13 @@ jobs:
           pushd src-tauri/gen/android
           echo "keyAlias=${{ secrets.ANDROID_KEY_ALIAS }}" > keystore.properties
           echo "password=${{ secrets.ANDROID_KEY_PASSWORD }}" >> keystore.properties
-          base64 -d <<< "${{ secrets.ANDROID_KEY_BASE64 }}" > $RUNNER_TEMP/keystore.jks
+          base64 -d <<< "${{ secrets.ANDROID_KEY_BASE64 }}" > "$RUNNER_TEMP/keystore.jks"
           echo "storeFile=$RUNNER_TEMP/keystore.jks" >> keystore.properties
           popd
 
           apk=Readest_${version}_${{ matrix.config.arch }}.apk
           pnpm tauri android build ${{ matrix.config.android_args }}
-          cp src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk $apk
+          cp src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk "$apk"
 
           # Sentry symbolicates Rust panics from these: the APK ships the
           # library stripped (see gen/android/app/build.gradle.kts), while
@@ -301,10 +273,10 @@ jobs:
               ../../target/*/release/libreadestlib.so || echo "::warning::Sentry debug file upload failed"
           fi
 
-          pnpm tauri signer sign $apk
+          pnpm tauri signer sign "$apk"
 
       # ──────────────────────────── DESKTOP ────────────────────────────
-      # Linux ships on the CEF runtime: `pnpm tauri` (mirrors release.yml; see
+      # Linux ships on the CEF runtime: `pnpm tauri` (see
       # apps/readest-app/scripts/tauri.mjs) runs the feat/cef tauri CLI there.
       # The nightly version is patched BEFORE `tauri build` so the bundle
       # filenames carry the stamp.
@@ -312,15 +284,12 @@ jobs:
         if: matrix.config.release != 'android'
         shell: bash
         # A hung build must fail the STEP (step timeout -> job failure), not hit
-        # the job-level timeout: job timeouts report `cancelled`, which the
-        # assemble-manifest guard treats as run cancellation and skips promoting
-        # latest.json for ALL platforms (#4906).
+        # the job-level timeout: job timeouts report `cancelled`.
         # The universal macOS build compiles the app twice, which takes about
         # 45 minutes on a slow runner with no Rust cache.
         timeout-minutes: ${{ matrix.config.release == 'macos' && 75 || 45 }}
         env:
           TAURI_CEF_CARGO: '1'
-          # See release.yml.
           STRACE_MODE: '0'
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
@@ -362,7 +331,7 @@ jobs:
             || { echo "::error::the no-userns-prompt hook is missing from the AppImage bundle"; exit 1; }
 
       # Portable Windows build: rebuild with NEXT_PUBLIC_PORTABLE_APP=true and
-      # ship the raw exe (mirrors release.yml). Runs after the NSIS build above.
+      # ship the raw exe. Runs after the NSIS build above.
       - name: build and sign portable binaries (Windows only)
         if: matrix.config.os == 'windows-latest'
         shell: bash
@@ -406,114 +375,38 @@ jobs:
           fi
           exe_file="target/${{ matrix.config.rust_target }}/release/readest.exe"
           # Browsers on Windows refuse to download zips containing exe files, so
-          # ship the exe directly (matches release.yml).
+          # ship the exe directly.
           cp "$exe_file" "$bin_file"
           pushd apps/readest-app/
           pnpm tauri signer sign "../../$bin_file"
           popd
 
-      # ───────────────── COLLECT ARTIFACTS + BUILD FRAGMENT ─────────────────
-      # Each leg copies its updater artifacts (+ .sig) into ./nightly-out and
-      # emits a per-leg manifest fragment keyed by the EXACT Tauri platform keys
-      # the client expects (see src/helpers/updater.ts::getNightlyPlatformKey and
-      # src/components/UpdaterWindow.tsx::TAURI_UPDATER_KEYS). The fragment
-      # `signature` is the .sig file CONTENTS; `url` is the download.readest.com
-      # URL of the signed artifact in this repository's GitHub release.
-      - name: collect artifacts + build manifest fragment
+      - name: Stage signed updater files
         shell: bash
+        env:
+          VERSION: ${{ needs.compute-version.outputs.nightly_version }}
+          ARCH: ${{ matrix.config.arch }}
         run: |
           set -euo pipefail
-          version="${{ needs.compute-version.outputs.nightly_version }}"
-          release="${{ matrix.config.release }}"
-          arch="${{ matrix.config.arch }}"
-          rust_target="${{ matrix.config.rust_target }}"
-          base_url="https://github.com/${{ github.repository }}/releases/download/fork-nightly-${version}"
-          out="$PWD/nightly-out"
-          frag_dir="$out/frag"
-          mkdir -p "$out" "$frag_dir"
-          # Cargo WORKSPACE: bundles land in the REPO-ROOT target/ dir, not
-          # apps/readest-app/src-tauri/target/ (matches release.yml line 371).
-          bundle="target"
-
-          # Stage one artifact + its .sig into $out, then append a
-          # platforms[<key>] = {signature, url} entry to the fragment JSON.
-          frag="$frag_dir/${release}-${arch:-all}.json"
-          echo '{"platforms":{}}' > "$frag"
-          add_entry() {
-            local src="$1"; local fname="$2"; local key="$3"
-            if [ ! -f "$src" ] || [ ! -f "${src}.sig" ]; then
-              echo "::error::missing artifact or signature for $key: $src"
-              exit 1
-            fi
-            cp "$src" "$out/$fname"
-            cp "${src}.sig" "$out/${fname}.sig"
-            local sig; sig=$(cat "${src}.sig")
-            local url="${base_url}/${fname}"
-            jq --arg k "$key" --arg sig "$sig" --arg url "$url" \
-              '.platforms[$k] = {signature: $sig, url: $url}' "$frag" > "$frag.tmp" && mv "$frag.tmp" "$frag"
-            echo "fragment += $key -> $fname"
+          mkdir nightly-out
+          stage() {
+            local dest="${2:-${1##*/}}"
+            cp "$1" "nightly-out/$dest"
+            cp "$1.sig" "nightly-out/$dest.sig"
           }
-
-          case "$release" in
-            android)
-              # Signed in the android step; basenames already version-stamped.
-              apk="Readest_${version}_${arch}.apk"
-              add_entry "apps/readest-app/$apk" "$apk" "android-${arch}"
-              # Clients released before the per-ABI split look up
-              # android-universal on every non-arm64 device; most are armv7.
-              if [ "$arch" = "armv7" ]; then
-                jq '.platforms["android-universal"] = .platforms["android-armv7"]' "$frag" > "$frag.tmp" && mv "$frag.tmp" "$frag"
-                echo "fragment += android-universal -> $apk"
-              fi
-              ;;
-            macos)
-              # Universal updater bundle: bundle/macos/Readest.app.tar.gz (no
-              # version/arch on disk). Upload under the stable convention name
-              # Readest_universal.app.tar.gz; both darwin keys point at it.
-              src="${bundle}/universal-apple-darwin/release/bundle/macos/Readest.app.tar.gz"
-              add_entry "$src" "Readest_universal.app.tar.gz" "darwin-aarch64"
-              # Reuse the already-staged copy for the x86_64 key (same artifact).
-              x86_sig=$(cat "$out/Readest_universal.app.tar.gz.sig")
-              jq --arg sig "$x86_sig" --arg url "${base_url}/Readest_universal.app.tar.gz" \
-                '.platforms["darwin-x86_64"] = {signature: $sig, url: $url}' "$frag" > "$frag.tmp" && mv "$frag.tmp" "$frag"
-              echo "fragment += darwin-x86_64 -> Readest_universal.app.tar.gz"
-              ;;
+          case "${{ matrix.config.release }}" in
+            android) stage "apps/readest-app/Readest_${VERSION}_${ARCH}.apk" ;;
+            macos) stage target/universal-apple-darwin/release/bundle/macos/Readest.app.tar.gz Readest_universal.app.tar.gz ;;
             windows)
-              if [ "$arch" = "x86_64" ]; then
-                nsis_name="Readest_${version}_x64-setup.exe"
-                portable_name="Readest_${version}_x64-portable.exe"
-                nsis_key="windows-x86_64"; portable_key="windows-x86_64-portable"
-              else
-                nsis_name="Readest_${version}_arm64-setup.exe"
-                portable_name="Readest_${version}_arm64-portable.exe"
-                nsis_key="windows-aarch64"; portable_key="windows-aarch64-portable"
-              fi
-              # Read the CLEAN NSIS installer staged before the portable rebuild
-              # (the rebuild overwrites bundle/nsis/...-setup.exe). See the
-              # "build and sign portable binaries" step.
-              add_entry "nsis-staged/${nsis_name}" "$nsis_name" "$nsis_key"
-              # Portable exe was copied + signed into the repo root above.
-              add_entry "$portable_name" "$portable_name" "$portable_key"
+              if [[ "$ARCH" == x86_64 ]]; then arch=x64; else arch=arm64; fi
+              stage "nsis-staged/Readest_${VERSION}_${arch}-setup.exe"
+              stage "Readest_${VERSION}_${arch}-portable.exe"
               ;;
             linux)
-              # CEF (sharun) AppImage: bundle/appimage/Readest_<ver>_<amd64|aarch64>.AppImage
-              if [ "$arch" = "x86_64" ]; then
-                appimage_name="Readest_${version}_amd64.AppImage"
-                key="linux-x86_64-appimage"
-              else
-                appimage_name="Readest_${version}_aarch64.AppImage"
-                key="linux-aarch64-appimage"
-              fi
-              # The Linux leg builds with `pnpm tauri build` WITHOUT `--target`
-              # (no matrix args), so cargo emits bundles under target/release/
-              # (host-target default) — NOT target/<triple>/release/ like the
-              # macOS/Windows legs, which DO pass `--target`. So there is no
-              # ${rust_target} subdir here.
-              add_entry "${bundle}/release/bundle/appimage/${appimage_name}" "$appimage_name" "$key"
+              if [[ "$ARCH" == x86_64 ]]; then arch=amd64; else arch=aarch64; fi
+              stage "target/release/bundle/appimage/Readest_${VERSION}_${arch}.AppImage"
               ;;
-            *)
-              echo "::error::unknown release leg: $release"; exit 1
-              ;;
+            *) exit 1 ;;
           esac
 
       # Attest the distributable binaries staged in nightly-out (apks, AppImage,
@@ -535,23 +428,6 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
-      - name: upload artifacts + fragment to R2
-        if: ${{ vars.ENABLE_R2 == 'true' }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          version="${{ needs.compute-version.outputs.nightly_version }}"
-          base="r2:readest-releases/nightly/${version}"
-          out="$PWD/nightly-out"
-          # Artifacts (exclude the local frag/ scratch dir).
-          rclone copy "$out" "$base/" --exclude "frag/**"
-          # Per-leg manifest fragment.
-          rclone copy "$out/frag" "$base/manifest-fragments/"
-
-  # Nightly KOReader plugin zip. Mirrors release.yml's build-koreader-plugin
-  # job (keep the helper-binary targets and zip exclusions in sync) and uploads
-  # the plugin as a downloadable artifact. Deliberately NOT part of latest.json
-  # — the updater manifest carries Tauri app platforms only.
   build-koreader-plugin:
     needs: compute-version
     permissions:
@@ -561,7 +437,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: main
           persist-credentials: false
 
       - name: Build LocalSend helper binaries for KOReader (static musl armv7 + arm64)
@@ -579,31 +454,13 @@ jobs:
           meta_file="apps/readest.koplugin/_meta.lua"
           perl -i -pe "s/^}/    version = \"${version}\",\n}/" "${meta_file}"
 
-          # Same dev-only exclusions as release.yml (keep the two lists in sync).
           cd apps
-          zip -r ../${plugin_zip} readest.koplugin \
+          zip -r "../${plugin_zip}" readest.koplugin \
             -x 'readest.koplugin/scripts/*' \
                'readest.koplugin/docs/*' \
                'readest.koplugin/spec/*' \
                'readest.koplugin/.busted' \
                'readest.koplugin/native/*'
-
-      - name: install rclone
-        if: ${{ vars.ENABLE_R2 == 'true' }}
-        run: sudo apt-get update && sudo apt-get install -y rclone
-
-      - name: configure rclone
-        if: ${{ vars.ENABLE_R2 == 'true' }}
-        run: |
-          mkdir -p ~/.config/rclone
-          cat > ~/.config/rclone/rclone.conf <<EOF
-          [r2]
-          type = s3
-          provider = Cloudflare
-          access_key_id = ${{ secrets.RELEASE_R2_ACCESS_KEY_ID }}
-          secret_access_key = ${{ secrets.RELEASE_R2_SECRET_ACCESS_KEY }}
-          endpoint = https://${{ secrets.RELEASE_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
-          EOF
 
       - name: upload downloadable KOReader plugin
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -613,18 +470,6 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
-      - name: upload plugin zip to R2
-        if: ${{ vars.ENABLE_R2 == 'true' }}
-        run: |
-          set -euo pipefail
-          version="${{ needs.compute-version.outputs.nightly_version }}"
-          mkdir -p koplugin-out
-          mv "Readest-${version}-1.koplugin.zip" koplugin-out/
-          rclone copy koplugin-out "r2:readest-releases/nightly/${version}/"
-          echo "uploaded https://download.readest.com/nightly/${version}/Readest-${version}-1.koplugin.zip"
-
-  # Readest Lite for e-readers (beta), next to the other nightly artifacts on R2. NOT part of
-  # latest.json either: Lite has no updater, and a failure here doesn't hold the manifest back.
   build-lite:
     needs: compute-version
     permissions:
@@ -634,183 +479,92 @@ jobs:
       version: ${{ needs.compute-version.outputs.nightly_version }}
     secrets: inherit
 
-  upload-lite:
-    needs: [compute-version, build-lite]
-    # One device's build is published even if the other's failed.
-    if: ${{ vars.ENABLE_R2 == 'true' && !cancelled() }}
-    permissions:
-      contents: read
-      # For actions/attest-build-provenance, as in the build job.
-      id-token: write
-      attestations: write
+  build-addons:
+    needs: compute-version
     runs-on: ubuntu-latest
-    timeout-minutes: 10
     steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          pattern: readest-lite-*
-          path: lite-out
-          merge-multiple: true
-
-      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v6
         with:
-          subject-path: |
-            lite-out/Readest_*
-            !lite-out/*.sig
-
-      - name: install rclone
-        run: sudo apt-get update && sudo apt-get install -y rclone
-
-      - name: configure rclone
-        run: |
-          mkdir -p ~/.config/rclone
-          cat > ~/.config/rclone/rclone.conf <<EOF
-          [r2]
-          type = s3
-          provider = Cloudflare
-          access_key_id = ${{ secrets.RELEASE_R2_ACCESS_KEY_ID }}
-          secret_access_key = ${{ secrets.RELEASE_R2_SECRET_ACCESS_KEY }}
-          endpoint = https://${{ secrets.RELEASE_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
-          EOF
-
-      # Readest_<version>_beta-kobo.zip is platforms.kobo in latest.json.
-      - name: build manifest fragment
-        run: |
-          mkdir frag
-          for sig in lite-out/*.sig; do
-            file=$(basename "$sig" .sig)
-            key=${file#*_beta-}
-            jq -n --arg k "${key%%.*}" --arg sig "$(cat "$sig")" \
-              --arg url "https://download.readest.com/nightly/${{ needs.compute-version.outputs.nightly_version }}/$file" \
-              '{platforms: {($k): {signature: $sig, url: $url}}}' > "frag/lite-${key%%.*}.json"
-          done
-
-      - name: upload to R2
-        run: |
-          base="r2:readest-releases/nightly/${{ needs.compute-version.outputs.nightly_version }}"
-          rclone copy lite-out "$base/"
-          rclone copy frag "$base/manifest-fragments/"
-
-  assemble-manifest:
-    # Waits for Lite, so that it is listed too, but goes ahead without it if it failed.
-    needs: [compute-version, build, upload-lite]
-    if: ${{ vars.ENABLE_R2 == 'true' && always() && needs.build.result != 'cancelled' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - name: install rclone + jq
-        run: sudo apt-get update && sudo apt-get install -y rclone jq
-
-      - name: configure rclone
-        run: |
-          mkdir -p ~/.config/rclone
-          cat > ~/.config/rclone/rclone.conf <<EOF
-          [r2]
-          type = s3
-          provider = Cloudflare
-          access_key_id = ${{ secrets.RELEASE_R2_ACCESS_KEY_ID }}
-          secret_access_key = ${{ secrets.RELEASE_R2_SECRET_ACCESS_KEY }}
-          endpoint = https://${{ secrets.RELEASE_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
-          EOF
-
-      - name: assemble + atomically promote latest.json
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --prefer-offline
+      - name: Package calibre, CrossPoint and Send to Readest
+        env:
+          VERSION: ${{ needs.compute-version.outputs.nightly_version }}
         run: |
           set -euo pipefail
-          version="${{ needs.compute-version.outputs.nightly_version }}"
-          base="r2:readest-releases/nightly"
-
-          # Pull only the fragments that SUCCEEDED legs uploaded.
-          rclone copy "$base/${version}/manifest-fragments" ./frag || true
-          if [ -z "$(ls -A ./frag 2>/dev/null)" ]; then
-            echo "::error::no manifest fragments found — all build legs failed; manifest NOT promoted"
-            exit 1
-          fi
-
-          # Merge every fragment's .platforms into one manifest.
-          jq -s \
-            --arg version "$version" \
-            '{version: $version, pub_date: (now | todateiso8601), notes: "Nightly build", platforms: (map(.platforms) | add)}' \
-            ./frag/*.json > latest.json
-
-          echo "Assembled latest.json:"
-          jq '{version, platforms: (.platforms | keys)}' latest.json
-
-          # Promote the manifest with a directory `rclone copy`, exactly like the
-          # stable release flow writes releases/latest.json (upload-to-r2.yml).
-          # A single-file `rclone copyto`/`moveto` first issues a CreateBucket
-          # probe (PUT /<bucket>) that the object-scoped R2 token can't satisfy
-          # (403 AccessDenied); a directory copy PUTs the object directly. R2
-          # PutObject is atomic, so readers never observe a half-written manifest.
-          mkdir -p promote && cp latest.json promote/latest.json
-          rclone copy promote "$base/"
-
-      - name: prune old nightly folders (keep newest 7)
-        run: |
-          set -euo pipefail
-          base="r2:readest-releases/nightly"
-          # Version dirs are <base>-<YYYYMMDDHH>. Lexicographic order is NOT
-          # chronological across a base-version bump (e.g. 0.2.0-* sorts after
-          # 0.11.0-*), so sort by the numeric stamp tail (everything after the
-          # last '-') to keep the newest 7 by build time.
-          mapfile -t dirs < <(rclone lsf "$base/" --dirs-only | sed 's:/$::' \
-            | sed -E 's/^(.*)-([0-9]{10})$/\2 \1-\2/' | sort -n -k1,1 | cut -d' ' -f2-)
-          count=${#dirs[@]}
-          if [ "$count" -gt 7 ]; then
-            for d in "${dirs[@]:0:$((count-7))}"; do
-              echo "pruning $d"
-              rclone purge "$base/$d"
-            done
-          fi
-
-      - name: notify on failure
-        if: failure()
-        run: echo "::error::Nightly assemble failed — manifest not promoted."
+          mkdir addons
+          # calibre uses a numeric tuple, and the browser has its own manifest version.
+          make -C apps/readest-calibre-plugin zip
+          cp "apps/readest-calibre-plugin/dist/Readest-${VERSION%-*}.calibre-plugin.zip" "addons/Readest-${VERSION}.calibre-plugin.zip"
+          pnpm --filter @readest/send-to-readest-extension zip
+          cp apps/readest-app/extensions/send-to-readest/send-to-readest-*.zip addons/
+          cd apps/readest-crosspoint-plugin
+          jq --arg v "$VERSION" '.version = $v' readest/manifest.json > manifest.tmp
+          mv manifest.tmp readest/manifest.json
+          jq --arg v "$VERSION" '.description = "Version \($v). \(.description)"' readest/device.json > device.tmp
+          mv device.tmp readest/device.json
+          cp README.md readest/README.md
+          zip -r "../../addons/Readest-${VERSION}.crosspoint-plugin.zip" readest
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: readest-addons
+          path: addons/
+          if-no-files-found: error
 
   publish-release:
-    needs: [compute-version, build, build-koreader-plugin]
-    if: ${{ !cancelled() && needs.build.result == 'success' && needs.build-koreader-plugin.result == 'success' }}
+    # Default success() includes every matrix leg and the reusable Lite workflow.
+    needs: [compute-version, build, build-koreader-plugin, build-lite, build-addons]
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write
+      attestations: write
+    env:
+      VERSION: ${{ needs.compute-version.outputs.nightly_version }}
     steps:
-      - name: download all platform artifacts
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v6
+        with:
+          node-version: 24
+      - name: Archive tracked source, submodules, notices and build scripts
+        run: |
+          set -euo pipefail
+          mkdir release-out
+          git ls-files --recurse-submodules -z | LC_ALL=C sort -z |
+            tar --mtime="@$(git show -s --format=%ct HEAD)" --owner=0 --group=0 \
+              --transform="flags=r;s,^,Readest-${VERSION}/," --no-recursion --null \
+              -czf "release-out/Readest-${VERSION}-source.tar.gz" -T -
+          cp LICENSE release-out/LICENSE
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: readest-*
           path: release-out
           merge-multiple: true
-
-      - name: assemble signed updater manifest and publish GitHub release
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            release-out/Readest_*_beta-*
+            !release-out/*.sig
+      - name: Verify updater signatures against the existing fork public key
         run: |
           set -euo pipefail
-          version="${{ needs.compute-version.outputs.nightly_version }}"
-          tag="fork-nightly-${version}"
-          shopt -s nullglob
-          fragments=(release-out/frag/*.json)
-          if [ "${#fragments[@]}" -eq 0 ]; then
-            echo "::error::no manifest fragments were produced"
-            exit 1
-          fi
-
-          jq -s \
-            --arg version "$version" \
-            '{version: $version, pub_date: (now | todateiso8601), notes: "Fork nightly build", platforms: (map(.platforms) | add)}' \
-            "${fragments[@]}" > release-out/latest.json
-          jq '{version, platforms: (.platforms | keys)}' release-out/latest.json
-
-          (
-            cd release-out
-            sha256sum Readest* latest.json > SHA256SUMS.txt
-          )
-
-          gh release create "$tag" \
-            release-out/Readest* \
-            release-out/latest.json \
-            release-out/SHA256SUMS.txt \
-            --title "Readest Fork ${version}" \
-            --notes "Automated signed fork build for Android, Linux, macOS and Windows." \
-            --latest
+          sudo apt-get -o Acquire::Retries=3 update
+          sudo apt-get install -y minisign
+          jq -r .plugins.updater.pubkey apps/readest-app/src-tauri/tauri.conf.json | base64 -d > updater.pub
+          for sig in release-out/*.sig; do
+            base64 -d "$sig" > updater.minisig
+            minisign -Vm "${sig%.sig}" -x updater.minisig -p updater.pub
+          done
+      - name: Validate all assets, assemble latest.json and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # Reconcile the draft again on failure, including an upload whose response was lost.
+        run: .github/scripts/retry.sh node .github/scripts/publish-nightly.mjs

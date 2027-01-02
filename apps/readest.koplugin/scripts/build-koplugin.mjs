@@ -2,7 +2,7 @@
 /**
  * Build a Readest-${version}-1.koplugin.zip locally for sideloading
  * onto a real KOReader device. Mirrors the same exclusions the CI
- * release workflow uses (.github/workflows/release.yml: "create
+ * release workflow uses (.github/workflows/nightly.yml: "create
  * KOReader plugin zip"):
  *   scripts/  — i18n + build helpers
  *   docs/     — design notes
