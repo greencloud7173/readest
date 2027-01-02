@@ -31,7 +31,10 @@ vi.mock('next/navigation', () => ({
 vi.mock('next/image', () => ({ __esModule: true, default: () => null }));
 vi.mock('@/components/Dialog', () => ({ default: () => null }));
 vi.mock('@/components/Link', () => ({ default: () => null }));
-vi.mock('@/utils/version', () => ({ getAppVersion: () => '0.12.26' }));
+vi.mock('@/utils/version', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/utils/version')>()),
+  getAppVersion: () => '0.12.26',
+}));
 vi.mock('@/helpers/updater', () => ({
   getAndroidPlatformKey: () => 'android-arm64',
   setLastShownReleaseNotesVersion: vi.fn(),

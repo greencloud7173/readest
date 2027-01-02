@@ -185,6 +185,13 @@ describe('UpdaterContent — fixed Nightly notes', () => {
 });
 
 describe('UpdaterContent — auto-translated changelog', () => {
+  // Android renders the button before the manifest and APK path are ready.
+  const clickAndroidDownload = async () => {
+    const button = await screen.findByRole('button', { name: 'DOWNLOAD & INSTALL' });
+    await waitFor(() => expect(button.classList.contains('btn-disabled')).toBe(false));
+    fireEvent.click(button);
+  };
+
   it('contains a stable Android download failure and does not install a partial APK', async () => {
     mockOS = 'android';
     const failure = new Error('Response stream interrupted');
@@ -199,7 +206,7 @@ describe('UpdaterContent — auto-translated changelog', () => {
     } as Response);
 
     render(<UpdaterContent latestVersion='0.11.20' />);
-    fireEvent.click(await screen.findByRole('button', { name: 'DOWNLOAD & INSTALL' }));
+    await clickAndroidDownload();
 
     expect(await screen.findByText('Failed to download and install update')).toBeTruthy();
     expect(tauriDownload).toHaveBeenCalledOnce();
@@ -234,7 +241,7 @@ describe('UpdaterContent — auto-translated changelog', () => {
     } as Response);
 
     render(<UpdaterContent latestVersion='0.11.20' />);
-    fireEvent.click(await screen.findByRole('button', { name: 'DOWNLOAD & INSTALL' }));
+    await clickAndroidDownload();
 
     await waitFor(() => expect(tauriDownload).toHaveBeenCalledOnce());
     expect(vi.mocked(tauriDownload).mock.calls[0]!.slice(0, 2)).toEqual([
